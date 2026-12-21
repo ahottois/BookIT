@@ -1,0 +1,456 @@
+/* BookIt : l'atelier pour écrire et illustrer son premier album jeunesse. */
+(function () {
+  'use strict';
+
+  const $app = document.getElementById('app');
+
+  // ---------- Petits outils ----------
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (k === 'class') el.className = v;
+      else if (k === 'value') el.value = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+    return el;
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch('/api' + path, {
+      method: opts.method || 'GET',
+      headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+    if (res.status === 401 && path !== '/login') { go('#/connexion'); throw new Error('non connecté'); }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Erreur');
+    return data;
+  }
+
+  let toastTimer;
+  function toast(msg, ms = 3200) {
+    const t = document.getElementById('toast');
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+  }
+
+  const CHEERS = [
+    'Bravo, une étape de plus ! 🌟', 'Super, votre livre prend forme ! 📖', 'Très joli travail ! 🎨',
+    'Continuez comme ça, c\'est formidable ! 💛', 'Encore un petit pas vers votre livre ! 🚶‍♀️', 'Quelle belle idée ! ✨',
+  ];
+  const cheer = () => toast(CHEERS[Math.floor(Math.random() * CHEERS.length)]);
+
+  function go(hash) { if (location.hash !== hash) location.hash = hash; else route(); }
+
+  function thumb(page, emptyText) {
+    const pageId = page.id;
+    const t = encodeURIComponent(page.updatedAt || Date.now());
+    if (!page.hasDrawing) return h('div', { class: 'thumb' }, h('div', { class: 'empty' }, emptyText || ''));
+    return h('div', { class: 'thumb' },
+      h('div', { class: 'empty' }, emptyText || ''),
+      h('img', { src: `/api/pages/${pageId}/drawing/colors?t=${t}`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }),
+      h('img', { src: `/api/pages/${pageId}/drawing/lines?t=${t}`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove(), onload: (e) => { const em = e.target.parentNode.querySelector('.empty'); if (em) em.remove(); } }));
+  }
+
+  // ---------- Sauvegarde automatique des champs ----------
+  const saver = {
+    timers: new Map(), pending: 0, el: null,
+    set(key, fn, delay = 700) {
+      clearTimeout(this.timers.get(key));
+      this.show('Modifié…', false);
+      this.timers.set(key, setTimeout(async () => {
+        this.timers.delete(key); this.pending++;
+        try { await fn(); this.pending--; if (!this.pending && !this.timers.size) this.show('Enregistré', true); }
+        catch (e) { this.pending--; this.show('⚠ Pas enregistré', false); toast('Impossible d\'enregistrer. Le serveur est-il allumé ?'); }
+      }, delay));
+    },
+    show(text, ok) { if (this.el) { this.el.textContent = text; this.el.classList.toggle('ok', ok); } },
+  };
+  window.addEventListener('beforeunload', (e) => { if (saver.timers.size || saver.pending) { e.preventDefault(); e.returnValue = ''; } });
+
+  // ---------- En-tête ----------
+  function topbar(extra) {
+    saver.el = h('span', { class: 'save-state' });
+    return h('div', { class: 'topbar' },
+      h('div', { class: 'brand', onclick: () => go('#/') }, '📖 BookIt'),
+      h('div', { class: 'spacer' }), saver.el, extra || null,
+      h('button', { class: 'btn-ghost btn-small', onclick: async () => { await api('/logout', { method: 'POST' }); go('#/connexion'); } }, 'Quitter'));
+  }
+
+  // ---------- Écran : connexion ----------
+  function viewLogin() {
+    const err = h('div', { class: 'error' });
+    const pwd = h('input', { type: 'password', placeholder: 'Mot de passe', autocomplete: 'current-password' });
+    const form = h('form', { class: 'card login', onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = '';
+      try { await api('/login', { method: 'POST', body: { password: pwd.value } }); go('#/'); }
+      catch (ex) { err.textContent = ex.message; pwd.select(); }
+    } },
+    h('div', { class: 'logo' }, '📖'), h('h1', {}, 'Bienvenue dans BookIt'),
+    h('p', { class: 'muted' }, 'L\'atelier pour écrire et dessiner vos livres pour enfants.'),
+    pwd, h('div', { style: 'height:14px' }), h('button', { class: 'btn-main', type: 'submit', style: 'width:100%' }, 'Entrer'), err);
+    $app.replaceChildren(form);
+    pwd.focus();
+  }
+
+  // ---------- Écran : ma bibliothèque ----------
+  async function viewLibrary() {
+    const books = await api('/books');
+    const shelf = h('div', { class: 'shelf' },
+      h('div', { class: 'book-tile new', role: 'button', tabindex: 0, onclick: async () => {
+        const b = await api('/books', { method: 'POST' });
+        toast('Un nouveau livre commence ! ✨');
+        go(`#/livre/${b.id}/etape/1`);
+      } }, h('div', { class: 'plus' }, '+'), 'Commencer un nouveau livre'),
+      books.map((b) => h('div', { class: 'book-tile', role: 'button', tabindex: 0, onclick: () => go(resumeHash(b)) },
+        h('div', { class: 'cover' }, b.coverId ? thumbImgs(b.coverId) : '📘'),
+        h('div', { class: 'meta' },
+          h('div', { class: 'title' }, b.title || 'Livre sans titre'),
+          h('div', { class: 'muted', style: 'font-size:.9rem' }, progressText(b.progress)),
+          h('div', { class: 'progress' }, h('div', { style: `width:${b.progress.percent}%` }))))));
+    $app.replaceChildren(topbar(), h('div', { class: 'wrap' },
+      h('h1', {}, 'Ma bibliothèque'),
+      h('p', { class: 'muted' }, books.length ? 'Touchez un livre pour continuer là où vous vous étiez arrêtée.' : 'Votre premier livre vous attend. Touchez le grand bouton pour commencer !'),
+      shelf));
+  }
+  function thumbImgs(pageId) {
+    return [h('img', { src: `/api/pages/${pageId}/drawing/colors`, alt: '', onerror: (e) => e.target.remove() }),
+      h('img', { src: `/api/pages/${pageId}/drawing/lines`, alt: '', style: 'background:transparent', onerror: (e) => e.target.remove() })];
+  }
+  function progressText(p) {
+    if (!p.pages) return `Avancement : ${p.percent} %`;
+    return `${p.written}/${p.pages} pages écrites · ${p.drawn}/${p.pages} dessinées`;
+  }
+  function resumeHash(b) {
+    const step = Math.min(6, Math.max(1, b.step || 1));
+    return step === 5 ? `#/livre/${b.id}/pages` : `#/livre/${b.id}/etape/${step}`;
+  }
+
+  // ---------- Les étapes du livre ----------
+  const STEPS = [
+    { n: 1, label: 'L\'idée' }, { n: 2, label: 'Le héros' }, { n: 3, label: 'L\'histoire' },
+    { n: 4, label: 'Les pages' }, { n: 5, label: 'Écrire et dessiner' }, { n: 6, label: 'Mon livre' },
+  ];
+  function stepHash(id, n) { return n === 5 ? `#/livre/${id}/pages` : `#/livre/${id}/etape/${n}`; }
+  function stepsBar(book, current) {
+    return h('nav', { class: 'steps' }, STEPS.map((s) => h('button', {
+      class: `step-pill${s.n === current ? ' active' : ''}${s.n < (book.step || 1) && s.n !== current ? ' done' : ''}`,
+      onclick: () => go(stepHash(book.id, s.n)),
+    }, h('span', { class: 'n' }, s.n < (book.step || 1) && s.n !== current ? '✓' : String(s.n)), s.label)));
+  }
+
+  async function loadBook(id) { return api(`/books/${id}`); }
+
+  // Champ relié au livre, enregistré tout seul.
+  function bookField(book, key, opts = {}) {
+    const el = opts.textarea
+      ? h('textarea', { placeholder: opts.placeholder || '', rows: opts.rows || 4 })
+      : h('input', { type: 'text', placeholder: opts.placeholder || '' });
+    el.value = book[key] || '';
+    el.addEventListener('input', () => {
+      book[key] = el.value;
+      saver.set(`book-${key}`, () => api(`/books/${book.id}`, { method: 'PATCH', body: { [key]: el.value } }));
+    });
+    return el;
+  }
+  function chipsField(book, key, options) {
+    const wrap = h('div', { class: 'chips' });
+    const draw = () => wrap.replaceChildren(...options.map((o) => h('button', {
+      class: `chip${book[key] === o ? ' on' : ''}`, type: 'button',
+      onclick: () => { book[key] = book[key] === o ? '' : o; draw(); saver.set(`book-${key}`, () => api(`/books/${book.id}`, { method: 'PATCH', body: { [key]: book[key] } }), 50); },
+    }, o)));
+    draw();
+    return wrap;
+  }
+  function helpBox(title, items) { return h('div', { class: 'helpbox' }, h('h3', {}, '💡 ', title), h('ul', {}, items.map((i) => h('li', {}, i)))); }
+  function example(label, text) { return h('div', { class: 'example' }, h('b', {}, label, ' '), text); }
+
+  async function nextStep(book, n) {
+    if ((book.step || 1) < n) { book.step = n; await api(`/books/${book.id}`, { method: 'PATCH', body: { step: n } }); }
+    cheer();
+    go(stepHash(book.id, n));
+  }
+  function navRow(book, n, nextLabel, beforeNext) {
+    return h('div', { class: 'nav-row' },
+      n > 1 ? h('button', { class: 'btn-ghost', onclick: () => go(stepHash(book.id, n - 1)) }, '← Étape précédente') : h('span'),
+      h('button', { class: 'btn-main', onclick: async () => { if (beforeNext && (await beforeNext()) === false) return; nextStep(book, n + 1); } }, nextLabel || 'Étape suivante →'));
+  }
+  function stepPage(book, n, emoji, title, intro, ...body) {
+    $app.replaceChildren(topbar(), stepsBar(book, n), h('div', { class: 'wrap' },
+      h('div', { class: 'card' },
+        h('div', { class: 'step-head' }, h('div', { class: 'big' }, emoji),
+          h('div', {}, h('div', { class: 'muted' }, `Étape ${n} sur 6`), h('h1', {}, title), h('p', { class: 'muted' }, intro))),
+        ...body)));
+  }
+
+  // Étape 1 : l'idée
+  async function viewStep1(id) {
+    const { book } = await loadBook(id);
+    const msg = bookField(book, 'message', { textarea: true, placeholder: 'Par exemple : on a le droit d\'avoir peur, et on peut quand même essayer.' });
+    const ideas = ['L\'amitié', 'Oser essayer', 'La peur du noir', 'Accepter d\'être différent', 'Partager', 'Le premier jour d\'école', 'Grandir', 'L\'amour de la famille'];
+    stepPage(book, 1, '💡', 'L\'idée de votre livre',
+      'Tout livre commence par une petite idée. Pas besoin qu\'elle soit parfaite : on pourra toujours la changer.',
+      h('label', {}, 'Pour quel âge écrivez-vous ?'),
+      chipsField(book, 'age', ['2 à 4 ans', '4 à 6 ans', '6 à 8 ans']),
+      h('p', { class: 'hint' }, 'Plus l\'enfant est petit, plus les phrases sont courtes et les images importantes.'),
+      h('label', {}, 'Qu\'aimeriez-vous que l\'enfant retienne de votre histoire ?'),
+      h('p', { class: 'hint' }, 'Touchez une idée pour l\'ajouter, ou écrivez la vôtre.'),
+      h('div', { class: 'chips' }, ideas.map((i) => h('button', { class: 'chip', type: 'button', onclick: () => {
+        msg.value = msg.value ? `${msg.value.trim()} ${i.toLowerCase()}` : i; msg.dispatchEvent(new Event('input')); msg.focus();
+      } }, i))),
+      msg,
+      helpBox('Des questions pour trouver votre idée', [
+        'Quelle histoire racontiez-vous à vos enfants ou petits-enfants ?',
+        'Quel souvenir d\'enfance vous fait encore sourire ?',
+        'Qu\'est-ce qui fait peur, ou qui émerveille, un enfant de cet âge ?',
+      ]),
+      navRow(book, 1));
+  }
+
+  // Étape 2 : le héros
+  async function viewStep2(id) {
+    const { book, pages } = await loadBook(id);
+    const hero = pages.find((p) => p.kind === 'hero');
+    stepPage(book, 2, '🦊', 'Votre héros',
+      'Le héros, c\'est celui que l\'enfant va suivre et aimer tout au long du livre.',
+      h('div', { class: 'two-col' },
+        h('div', {},
+          h('label', {}, 'Comment s\'appelle-t-il ?'), bookField(book, 'heroName', { placeholder: 'Par exemple : Pico' }),
+          h('label', {}, 'Qui est-il ?'), chipsField(book, 'heroKind', ['Un enfant', 'Un animal', 'Un objet magique', 'Une créature inventée']),
+          h('label', {}, 'Qu\'est-ce qu\'il aime ?'), bookField(book, 'heroLikes', { textarea: true, rows: 2, placeholder: 'Les flaques d\'eau, les crêpes, compter les étoiles…' }),
+          h('label', {}, 'De quoi a-t-il peur, ou qu\'est-ce qui lui manque ?'),
+          h('p', { class: 'hint' }, 'C\'est souvent ce qui fera démarrer l\'histoire !'),
+          bookField(book, 'heroFears', { textarea: true, rows: 2, placeholder: 'Il n\'ose pas sauter dans l\'eau…' })),
+        h('div', {},
+          h('label', {}, 'À quoi ressemble-t-il ?'),
+          bookField(book, 'heroDesc', { textarea: true, rows: 3, placeholder: 'Un petit hérisson tout rond, avec une écharpe rouge trop longue.' }),
+          h('label', {}, 'Dessinez votre héros'),
+          h('p', { class: 'hint' }, 'Ce dessin restera à côté de vous pour le redessiner pareil sur chaque page.'),
+          thumb(hero, 'Pas encore de dessin'),
+          h('div', { style: 'height:10px' }),
+          h('button', { class: 'btn-main', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id)) }, '🎨 Dessiner mon héros'))),
+      example('Exemple :', 'Pico est un petit hérisson qui adore compter les étoiles. Mais il a peur de tout ce qui est nouveau.'),
+      navRow(book, 2));
+  }
+
+  // Étape 3 : l'histoire en 3 temps
+  async function viewStep3(id) {
+    const { book } = await loadBook(id);
+    const who = book.heroName || 'votre héros';
+    stepPage(book, 3, '🗺️', 'L\'histoire en trois temps',
+      'Presque toutes les histoires pour enfants suivent le même chemin : un début, un problème, une fin. Quelques phrases suffisent pour chacun.',
+      h('label', { class: 'part-debut', style: 'padding:6px 14px;border-radius:12px' }, '1. Le début : ', who, ' dans son monde'),
+      h('p', { class: 'hint' }, 'Où vit-il ? Que fait-il d\'habitude ?'),
+      bookField(book, 'storyStart', { textarea: true, rows: 3 }),
+      example('Exemple :', 'Pico vit au pied d\'un grand chêne. Chaque soir, il compte les étoiles depuis son terrier.'),
+      h('label', { class: 'part-probleme', style: 'padding:6px 14px;border-radius:12px' }, '2. Le problème : ce qui arrive'),
+      h('p', { class: 'hint' }, 'Qu\'est-ce qui change ? Quelle difficulté doit-il affronter ? Il peut essayer plusieurs fois avant de réussir.'),
+      bookField(book, 'storyProblem', { textarea: true, rows: 4 }),
+      example('Exemple :', 'Un soir, une étoile tombe dans la forêt. Pico veut la retrouver, mais la forêt est sombre et il a peur. Il essaie une fois, deux fois…'),
+      h('label', { class: 'part-fin', style: 'padding:6px 14px;border-radius:12px' }, '3. La fin : comment il s\'en sort'),
+      h('p', { class: 'hint' }, 'Comment s\'en sort-il ? Qu\'a-t-il appris ? Une fin douce et rassurante est parfaite.'),
+      bookField(book, 'storyEnd', { textarea: true, rows: 3 }),
+      example('Exemple :', 'Avec l\'aide d\'une luciole, Pico retrouve l\'étoile. Il découvre que la nuit, c\'est aussi plein d\'amis.'),
+      navRow(book, 3));
+  }
+
+  // Étape 4 : le découpage en pages
+  async function viewStep4(id) {
+    const data = await loadBook(id);
+    const { book } = data;
+    let pages = data.pages.filter((p) => p.kind === 'page');
+    const grid = h('div');
+    const PARTS = { debut: 'Début', probleme: 'Problème', fin: 'Fin' };
+
+    function drawGrid() {
+      if (!pages.length) {
+        grid.replaceChildren(h('p', { class: 'muted' }, 'Choisissez d\'abord un nombre de pages ci-dessus.'));
+        return;
+      }
+      grid.replaceChildren(
+        h('div', { class: 'part-legend' }, Object.entries(PARTS).map(([k, v]) => h('span', { class: `part-${k}` }, v, ' : ', pages.filter((p) => p.part === k).length, ' pages'))),
+        h('div', { class: 'page-grid' }, pages.map((p, i) => h('div', { class: `page-card part-${p.part}` },
+          h('div', { class: 'num' }, `Page ${i + 1}`),
+          h('select', { onchange: async (e) => { p.part = e.target.value; await api(`/pages/${p.id}`, { method: 'PATCH', body: { part: p.part } }); drawGrid(); } },
+            Object.entries(PARTS).map(([k, v]) => { const o = h('option', { value: k }, v); if (k === p.part) o.selected = true; return o; })),
+          h('div', { class: 'muted', style: 'font-size:.85rem;min-height:1.2em' }, p.text ? `« ${p.text.slice(0, 40)}${p.text.length > 40 ? '…' : ''} »` : ''),
+          h('div', { class: 'tools' },
+            h('button', { title: 'Avancer', disabled: i === 0, onclick: () => movePage(i, -1) }, '◀'),
+            h('button', { title: 'Reculer', disabled: i === pages.length - 1, onclick: () => movePage(i, 1) }, '▶'),
+            h('button', { title: 'Ajouter une page après', onclick: async () => { pages = (await api(`/books/${id}/pages`, { method: 'POST', body: { afterIdx: p.idx } })).filter((x) => x.kind === 'page'); drawGrid(); } }, '＋'),
+            h('button', { title: 'Supprimer', onclick: async () => {
+              if ((p.text || p.hasDrawing) && !confirm('Cette page contient déjà du texte ou un dessin. La supprimer quand même ?')) return;
+              pages = (await api(`/pages/${p.id}`, { method: 'DELETE' })).filter((x) => x.kind === 'page'); drawGrid();
+            } }, '🗑'))))));
+    }
+    async function movePage(i, d) {
+      const ids = pages.map((p) => p.id);
+      [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+      pages = (await api(`/books/${id}/reorder`, { method: 'POST', body: { ids } })).filter((x) => x.kind === 'page');
+      drawGrid();
+    }
+    const counts = [
+      { n: 8, t: 'Tout court' }, { n: 12, t: 'Idéal pour un premier livre' }, { n: 16, t: 'Un vrai petit album' }, { n: 24, t: 'Un grand album' },
+    ];
+    stepPage(book, 4, '📄', 'Le découpage en pages',
+      'Combien de pages pour votre histoire ? Chaque page aura un petit texte et un dessin. BookIt répartit les pages entre le début, le problème et la fin.',
+      h('div', { class: 'chips' }, counts.map((c) => h('button', { class: `chip${pages.length === c.n ? ' on' : ''}`, onclick: async () => {
+        if (pages.length > c.n && pages.slice(c.n).some((p) => p.text || p.hasDrawing)) toast('Les pages déjà remplies sont gardées.');
+        pages = (await api(`/books/${id}/page-count`, { method: 'POST', body: { count: c.n } })).filter((x) => x.kind === 'page');
+        book.step = Math.max(book.step || 1, 4);
+        viewStep4(id);
+      } }, h('b', {}, `${c.n} pages`), ' · ', c.t))),
+      h('p', { class: 'hint' }, 'Conseil : pour un premier livre, 12 pages, c\'est déjà une belle aventure. Vous pourrez ajouter ou enlever des pages plus tard.'),
+      h('div', { style: 'height:12px' }), grid,
+      navRow(book, 4, 'Commencer à écrire et dessiner →', () => { if (!pages.length) { toast('Choisissez d\'abord un nombre de pages.'); return false; } }));
+    drawGrid();
+  }
+
+  // Étape 5 : l'atelier des pages
+  async function viewPages(id, pageId) {
+    const data = await loadBook(id);
+    const { book } = data;
+    const pages = data.pages.filter((p) => p.kind === 'page');
+    const hero = data.pages.find((p) => p.kind === 'hero');
+    if (!pages.length) { toast('Choisissons d\'abord le nombre de pages.'); go(`#/livre/${id}/etape/4`); return; }
+    if ((book.step || 1) < 5) api(`/books/${id}`, { method: 'PATCH', body: { step: 5 } });
+    let i = Math.max(0, pages.findIndex((p) => p.id === pageId));
+    const page = pages[i];
+    const PART_TXT = { debut: ['Début', book.storyStart], probleme: ['Problème', book.storyProblem], fin: ['Fin', book.storyEnd] };
+
+    const rail = h('div', { class: 'rail' }, pages.map((p, k) => h('button', {
+      class: `rail-item${k === i ? ' on' : ''}`, onclick: () => go(`#/livre/${id}/pages/${p.id}`),
+    }, thumb(p, ''), h('div', { class: 'lbl' }, h('span', {}, `Page ${k + 1}`), h('span', { class: 'ok' }, `${p.text.trim() ? '✍️' : ''}${p.hasDrawing ? '🎨' : ''}`)))));
+
+    const counter = h('div', { class: 'counter' });
+    const text = h('textarea', { rows: 4, placeholder: 'Écrivez ici le texte de cette page…', style: 'font-size:1.2rem' });
+    text.value = page.text;
+    const updCounter = () => {
+      const words = text.value.trim() ? text.value.trim().split(/\s+/).length : 0;
+      counter.textContent = words > 60 ? `${words} mots : c'est un peu long pour une page, on peut couper en deux ?` : `${words} mot${words > 1 ? 's' : ''}`;
+      counter.classList.toggle('long', words > 60);
+    };
+    updCounter();
+    let wasEmpty = !page.text.trim();
+    text.addEventListener('input', () => {
+      updCounter(); page.text = text.value;
+      saver.set(`page-text-${page.id}`, async () => {
+        await api(`/pages/${page.id}`, { method: 'PATCH', body: { text: text.value } });
+        if (wasEmpty && text.value.trim().length > 20) { wasEmpty = false; cheer(); }
+      });
+    });
+    const desc = h('textarea', { rows: 2, placeholder: 'Par exemple : Pico regarde le ciel, assis sur une pierre.' });
+    desc.value = page.imageDesc;
+    desc.addEventListener('input', () => { page.imageDesc = desc.value; saver.set(`page-desc-${page.id}`, () => api(`/pages/${page.id}`, { method: 'PATCH', body: { imageDesc: desc.value } })); });
+
+    const [partName, partText] = PART_TXT[page.part] || ['', ''];
+    const note = [page.text, page.imageDesc].filter(Boolean).join('\n\n');
+    const editor = h('div', { class: 'card' },
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' },
+        h('h2', { style: 'margin:0' }, `Page ${i + 1} sur ${pages.length}`),
+        h('div', { style: 'display:flex;gap:8px' },
+          h('button', { class: 'btn-ghost btn-small', disabled: i === 0, onclick: () => go(`#/livre/${id}/pages/${pages[i - 1].id}`) }, '← Page précédente'),
+          h('button', { class: 'btn-ghost btn-small', disabled: i === pages.length - 1, onclick: () => go(`#/livre/${id}/pages/${pages[i + 1].id}`) }, 'Page suivante →'))),
+      partName ? h('div', { class: `part-reminder part-${page.part}`, style: 'margin-top:12px' }, h('b', {}, `Cette page fait partie du ${partName.toLowerCase()} : `), partText || h('i', {}, 'à écrire à l\'étape 3')) : null,
+      h('div', { class: 'two-col' },
+        h('div', {},
+          h('label', {}, '✍️ Le texte de la page'),
+          h('p', { class: 'hint' }, 'Une à trois phrases suffisent souvent. Lisez-les à voix haute : ça sonne bien ?'),
+          text, counter,
+          h('label', {}, '🖼️ Ce qu\'on voit sur l\'image'),
+          desc),
+        h('div', {},
+          h('label', {}, '🎨 L\'illustration'),
+          thumb(page, 'Pas encore de dessin'),
+          h('div', { style: 'height:12px' }),
+          h('button', { class: 'btn-main', style: 'width:100%', onclick: () => openDraw(page, `Page ${i + 1}`, [page.text, page.imageDesc].filter(Boolean).join('\n\n') || note, hero && hero.hasDrawing ? hero.id : null, () => viewPages(id, page.id)) },
+            page.hasDrawing ? '🎨 Continuer le dessin' : '🎨 Dessiner cette page'))),
+      h('div', { class: 'nav-row' },
+        h('button', { class: 'btn-ghost', onclick: () => go(`#/livre/${id}/etape/4`) }, '← Le découpage'),
+        i < pages.length - 1
+          ? h('button', { class: 'btn-main', onclick: () => go(`#/livre/${id}/pages/${pages[i + 1].id}`) }, 'Page suivante →')
+          : h('button', { class: 'btn-main', onclick: () => nextStep(book, 6) }, 'Passer à la couverture →')));
+
+    $app.replaceChildren(topbar(), stepsBar(book, 5), h('div', { class: 'wrap', style: 'max-width:1300px' },
+      h('div', { class: 'studio' }, rail, editor)));
+    rail.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+
+  // Étape 6 : la couverture et le PDF
+  async function viewStep6(id) {
+    const data = await loadBook(id);
+    const { book, progress } = data;
+    const cover = data.pages.find((p) => p.kind === 'cover');
+    const hero = data.pages.find((p) => p.kind === 'hero');
+    const frame = h('iframe', { class: 'pdf-frame', title: 'Aperçu du livre' });
+    const refreshPreview = () => { frame.src = `/api/books/${id}/pdf?t=${Date.now()}#view=FitH`; };
+    const missing = [];
+    if (!book.title) missing.push('un titre');
+    if (progress.written < progress.pages) missing.push(`le texte de ${progress.pages - progress.written} page(s)`);
+    if (progress.drawn < progress.pages) missing.push(`le dessin de ${progress.pages - progress.drawn} page(s)`);
+    if (!progress.cover) missing.push('le dessin de couverture');
+
+    stepPage(book, 6, '📚', 'Votre livre',
+      'Dernière ligne droite : un titre, une couverture, et votre livre est prêt à imprimer !',
+      h('div', { class: 'two-col' },
+        h('div', {},
+          h('label', {}, 'Le titre du livre'), bookField(book, 'title', { placeholder: 'Par exemple : Pico et l\'étoile perdue' }),
+          h('label', {}, 'Votre nom d\'autrice'), bookField(book, 'author', { placeholder: 'Votre prénom et nom' }),
+          h('label', {}, 'Une dédicace (facultatif)'),
+          bookField(book, 'dedication', { textarea: true, rows: 2, placeholder: 'Pour Léa et Tom, qui m\'ont donné envie d\'écrire.' })),
+        h('div', {},
+          h('label', {}, 'Le dessin de couverture'),
+          thumb(cover, 'Pas encore de couverture'),
+          h('div', { style: 'height:12px' }),
+          h('button', { class: 'btn-main', style: 'width:100%', onclick: () => openDraw(cover, 'La couverture', `Le titre « ${book.title || '…'} » sera écrit au-dessus du dessin.`, hero && hero.hasDrawing ? hero.id : null, () => viewStep6(id)) }, '🎨 Dessiner la couverture'))),
+      h('div', { style: 'height:18px' }),
+      missing.length
+        ? h('div', { class: 'helpbox' }, h('h3', {}, 'Il reste encore un peu à faire'), h('p', { style: 'margin:0' }, `Il manque ${missing.join(', ')}. Vous pouvez déjà regarder l'aperçu !`))
+        : h('div', { class: 'celebrate card' }, h('div', { class: 'big' }, '🎉'), h('h2', {}, 'Bravo ! Votre livre est terminé !'), h('p', {}, 'Téléchargez-le et imprimez-le pour le tenir entre vos mains.')),
+      h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap;margin:14px 0' },
+        h('button', { class: 'btn-ghost', onclick: async () => { refreshPreview(); } }, '🔄 Mettre à jour l\'aperçu'),
+        h('a', { class: 'btn btn-main', href: `/api/books/${id}/pdf?download=1` }, '⬇️ Télécharger le PDF')),
+      h('p', { class: 'hint' }, 'Pour imprimer : ouvrez le PDF, choisissez « A4 », orientation « Paysage », et « Taille réelle » (ou 100 %). Un papier un peu épais (120 g ou plus) rend les couleurs plus belles.'),
+      frame,
+      h('div', { class: 'nav-row' },
+        h('button', { class: 'btn-ghost', onclick: () => go(`#/livre/${id}/pages`) }, '← Retour aux pages'),
+        h('button', { class: 'btn-ghost btn-danger', onclick: async () => {
+          if (!confirm('Supprimer définitivement ce livre et tous ses dessins ?')) return;
+          if (!confirm('Vraiment ? Cette action ne peut pas être annulée.')) return;
+          await api(`/books/${id}`, { method: 'DELETE' }); go('#/');
+        } }, 'Supprimer ce livre')));
+    setTimeout(refreshPreview, 300);
+  }
+
+  function openDraw(page, title, note, heroPageId, after) {
+    window.DrawStudio.open({ pageId: page.id, title, note, heroPageId, onClose: after });
+  }
+
+  // ---------- Navigation ----------
+  async function route() {
+    const hash = location.hash || '#/';
+    const parts = hash.replace(/^#\/?/, '').split('/');
+    try {
+      if (parts[0] === 'connexion') return viewLogin();
+      const me = await fetch('/api/me').then((r) => r.json());
+      if (!me.loggedIn) return go('#/connexion');
+      if (parts[0] === 'livre' && parts[1]) {
+        const id = parts[1];
+        if (parts[2] === 'pages') return await viewPages(id, parts[3]);
+        const n = Number(parts[3]) || 1;
+        return await [viewStep1, viewStep2, viewStep3, viewStep4, viewPages, viewStep6][Math.min(6, Math.max(1, n)) - 1](id);
+      }
+      return await viewLibrary();
+    } catch (e) {
+      if (e.message !== 'non connecté') {
+        console.error(e);
+        $app.replaceChildren(topbar(), h('div', { class: 'wrap' }, h('div', { class: 'card' },
+          h('h2', {}, 'Oups, quelque chose ne va pas'), h('p', {}, e.message), h('button', { class: 'btn-main', onclick: () => go('#/') }, 'Retour à ma bibliothèque'))));
+      }
+    }
+  }
+  window.addEventListener('hashchange', () => { window.scrollTo(0, 0); route(); });
+  route();
+})();

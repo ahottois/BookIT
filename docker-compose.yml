@@ -1,0 +1,23 @@
+services:
+  bookit:
+    build: .
+    container_name: bookit
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - TZ=${TZ:-Europe/Brussels}
+    # BookIt n'écoute que sur l'adresse du serveur dans le réseau de la maison.
+    # Il n'est donc jamais joignable depuis Internet, même si ce serveur est aussi le routeur.
+    ports:
+      - "${BOOKIT_LAN_IP:?Indiquez BOOKIT_LAN_IP dans le fichier .env}:${BOOKIT_PORT:-8080}:3000"
+    volumes:
+      - ./donnees:/data
+      - ./sauvegardes:/backups
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m

@@ -1,0 +1,242 @@
+'use strict';
+// Base de données SQLite (module intégré à Node.js, aucune dépendance native).
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+
+const DATA_DIR = process.env.BOOKIT_DATA_DIR || path.join(__dirname, '..', 'data');
+const IMAGE_DIR = path.join(DATA_DIR, 'images');
+fs.mkdirSync(IMAGE_DIR, { recursive: true });
+
+const DB_PATH = path.join(DATA_DIR, 'bookit.db');
+const db = new DatabaseSync(DB_PATH);
+db.exec(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA foreign_keys = ON;
+  CREATE TABLE IF NOT EXISTS books (
+    id TEXT PRIMARY KEY,
+    data TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS pages (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'page',   -- 'page', 'cover' ou 'hero'
+    idx INTEGER NOT NULL DEFAULT 0,
+    part TEXT NOT NULL DEFAULT '',       -- 'debut', 'probleme' ou 'fin'
+    text TEXT NOT NULL DEFAULT '',
+    image_desc TEXT NOT NULL DEFAULT '',
+    has_drawing INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS pages_book ON pages(book_id, kind, idx);
+`);
+
+const now = () => new Date().toISOString();
+const newId = () => crypto.randomBytes(9).toString('base64url');
+
+const BOOK_FIELDS = [
+  'title', 'author', 'age', 'message', 'heroName', 'heroKind', 'heroLikes',
+  'heroFears', 'heroDesc', 'storyStart', 'storyProblem', 'storyEnd',
+  'pageCount', 'step', 'dedication',
+];
+
+function rowToBook(row) {
+  if (!row) return null;
+  return { id: row.id, ...JSON.parse(row.data), createdAt: row.created_at, updatedAt: row.updated_at };
+}
+
+function listBooks() {
+  const rows = db.prepare('SELECT * FROM books ORDER BY updated_at DESC').all();
+  return rows.map((r) => {
+    const b = rowToBook(r);
+    b.progress = progress(b.id);
+    const cover = db.prepare("SELECT id, has_drawing FROM pages WHERE book_id = ? AND kind = 'cover'").get(b.id);
+    b.coverId = cover && cover.has_drawing ? cover.id : null;
+    return b;
+  });
+}
+
+function getBook(id) {
+  return rowToBook(db.prepare('SELECT * FROM books WHERE id = ?').get(id));
+}
+
+function createBook() {
+  const id = newId();
+  const t = now();
+  const data = { title: '', author: '', step: 1, pageCount: 0 };
+  db.prepare('INSERT INTO books (id, data, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, JSON.stringify(data), t, t);
+  for (const kind of ['cover', 'hero']) {
+    db.prepare('INSERT INTO pages (id, book_id, kind, idx, updated_at) VALUES (?, ?, ?, 0, ?)').run(newId(), id, kind, t);
+  }
+  return getBook(id);
+}
+
+function updateBook(id, patch) {
+  const book = getBook(id);
+  if (!book) return null;
+  const data = {};
+  for (const k of BOOK_FIELDS) {
+    const v = k in patch ? patch[k] : book[k];
+    if (v !== undefined) data[k] = typeof v === 'string' ? v.slice(0, 5000) : v;
+  }
+  db.prepare('UPDATE books SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(data), now(), id);
+  return getBook(id);
+}
+
+function deleteBook(id) {
+  const pages = db.prepare('SELECT id FROM pages WHERE book_id = ?').all(id);
+  db.prepare('DELETE FROM books WHERE id = ?').run(id);
+  for (const p of pages) removeDrawingFiles(p.id);
+}
+
+function listPages(bookId) {
+  return db.prepare('SELECT * FROM pages WHERE book_id = ? ORDER BY kind, idx').all(bookId).map(pageOut);
+}
+
+function pageOut(p) {
+  return {
+    id: p.id, bookId: p.book_id, kind: p.kind, idx: p.idx, part: p.part,
+    text: p.text, imageDesc: p.image_desc, hasDrawing: !!p.has_drawing, updatedAt: p.updated_at,
+  };
+}
+
+function getPage(id) {
+  const p = db.prepare('SELECT * FROM pages WHERE id = ?').get(id);
+  return p ? pageOut(p) : null;
+}
+
+function updatePage(id, patch) {
+  const p = getPage(id);
+  if (!p) return null;
+  const text = typeof patch.text === 'string' ? patch.text.slice(0, 2000) : p.text;
+  const desc = typeof patch.imageDesc === 'string' ? patch.imageDesc.slice(0, 2000) : p.imageDesc;
+  const part = typeof patch.part === 'string' ? patch.part.slice(0, 20) : p.part;
+  db.prepare('UPDATE pages SET text = ?, image_desc = ?, part = ?, updated_at = ? WHERE id = ?').run(text, desc, part, now(), id);
+  touchBook(p.bookId);
+  return getPage(id);
+}
+
+function touchBook(bookId) {
+  db.prepare('UPDATE books SET updated_at = ? WHERE id = ?').run(now(), bookId);
+}
+
+// Crée ou ajuste le nombre de pages intérieures, réparties en début / problème / fin.
+function setPageCount(bookId, count) {
+  count = Math.max(4, Math.min(40, Math.round(count)));
+  const existing = db.prepare("SELECT * FROM pages WHERE book_id = ? AND kind = 'page' ORDER BY idx").all(bookId);
+  const t = now();
+  if (existing.length < count) {
+    for (let i = existing.length; i < count; i++) {
+      db.prepare("INSERT INTO pages (id, book_id, kind, idx, updated_at) VALUES (?, ?, 'page', ?, ?)").run(newId(), bookId, i, t);
+    }
+  } else if (existing.length > count) {
+    // On ne supprime que des pages vides, en partant de la fin.
+    for (let i = existing.length - 1; i >= count; i--) {
+      const p = existing[i];
+      if (p.text.trim() || p.image_desc.trim() || p.has_drawing) break;
+      db.prepare('DELETE FROM pages WHERE id = ?').run(p.id);
+      removeDrawingFiles(p.id);
+    }
+  }
+  // Répartition : environ 1/4 début, 1/2 problème, 1/4 fin (sauf si déjà choisie).
+  const pages = db.prepare("SELECT * FROM pages WHERE book_id = ? AND kind = 'page' ORDER BY idx").all(bookId);
+  const n = pages.length;
+  const a = Math.max(1, Math.round(n / 4));
+  const b = Math.max(a + 1, n - Math.max(1, Math.round(n / 4)));
+  pages.forEach((p, i) => {
+    if (!p.part) {
+      const part = i < a ? 'debut' : i < b ? 'probleme' : 'fin';
+      db.prepare('UPDATE pages SET part = ? WHERE id = ?').run(part, p.id);
+    }
+  });
+  const book = getBook(bookId);
+  updateBook(bookId, { pageCount: pages.length, step: Math.max(book.step || 1, 4) });
+  return listPages(bookId);
+}
+
+// Réordonne les pages intérieures selon une liste d'identifiants.
+function reorderPages(bookId, ids) {
+  const pages = db.prepare("SELECT id FROM pages WHERE book_id = ? AND kind = 'page'").all(bookId).map((p) => p.id);
+  if (ids.length !== pages.length || !ids.every((id) => pages.includes(id))) return null;
+  ids.forEach((id, i) => db.prepare('UPDATE pages SET idx = ? WHERE id = ?').run(i, id));
+  touchBook(bookId);
+  return listPages(bookId);
+}
+
+function insertPageAfter(bookId, afterIdx) {
+  const pages = db.prepare("SELECT * FROM pages WHERE book_id = ? AND kind = 'page' ORDER BY idx").all(bookId);
+  const ref = pages.find((p) => p.idx === afterIdx) || pages[pages.length - 1];
+  for (const p of pages) if (p.idx > afterIdx) db.prepare('UPDATE pages SET idx = idx + 1 WHERE id = ?').run(p.id);
+  db.prepare("INSERT INTO pages (id, book_id, kind, idx, part, updated_at) VALUES (?, ?, 'page', ?, ?, ?)")
+    .run(newId(), bookId, afterIdx + 1, ref ? ref.part : 'probleme', now());
+  updateBook(bookId, { pageCount: pages.length + 1 });
+  return listPages(bookId);
+}
+
+function deletePage(pageId) {
+  const p = getPage(pageId);
+  if (!p || p.kind !== 'page') return null;
+  db.prepare('DELETE FROM pages WHERE id = ?').run(pageId);
+  removeDrawingFiles(pageId);
+  const rest = db.prepare("SELECT id FROM pages WHERE book_id = ? AND kind = 'page' ORDER BY idx").all(p.bookId);
+  rest.forEach((r, i) => db.prepare('UPDATE pages SET idx = ? WHERE id = ?').run(i, r.id));
+  updateBook(p.bookId, { pageCount: rest.length });
+  return listPages(p.bookId);
+}
+
+// Dessins : deux calques PNG par page (traits et couleurs).
+const LAYERS = ['lines', 'colors'];
+function drawingPath(pageId, layer) {
+  if (!/^[A-Za-z0-9_-]+$/.test(pageId) || !LAYERS.includes(layer)) throw new Error('chemin invalide');
+  return path.join(IMAGE_DIR, `${pageId}-${layer}.png`);
+}
+function saveDrawing(pageId, layers) {
+  const p = getPage(pageId);
+  if (!p) return null;
+  let any = false;
+  for (const layer of LAYERS) {
+    const buf = layers[layer];
+    if (buf && buf.length) {
+      fs.writeFileSync(drawingPath(pageId, layer) + '.tmp', buf);
+      fs.renameSync(drawingPath(pageId, layer) + '.tmp', drawingPath(pageId, layer));
+      any = true;
+    }
+  }
+  if (any) {
+    db.prepare('UPDATE pages SET has_drawing = 1, updated_at = ? WHERE id = ?').run(now(), pageId);
+    touchBook(p.bookId);
+  }
+  return getPage(pageId);
+}
+function removeDrawingFiles(pageId) {
+  for (const layer of LAYERS) fs.rmSync(drawingPath(pageId, layer), { force: true });
+}
+
+function progress(bookId) {
+  const book = getBook(bookId);
+  const pages = db.prepare("SELECT text, has_drawing FROM pages WHERE book_id = ? AND kind = 'page'").all(bookId);
+  const cover = db.prepare("SELECT has_drawing FROM pages WHERE book_id = ? AND kind = 'cover'").get(bookId);
+  const plan = [
+    book.age || book.message,
+    book.heroName,
+    book.storyStart && book.storyProblem && book.storyEnd,
+    pages.length > 0,
+  ].filter(Boolean).length;
+  const written = pages.filter((p) => p.text.trim()).length;
+  const drawn = pages.filter((p) => p.has_drawing).length;
+  const coverDone = book.title && cover && cover.has_drawing ? 1 : 0;
+  // Pondération : plan 20 %, textes 35 %, dessins 35 %, couverture 10 %.
+  const pct = Math.round(
+    (plan / 4) * 20 + (pages.length ? (written / pages.length) * 35 + (drawn / pages.length) * 35 : 0) + coverDone * 10,
+  );
+  return { percent: pct, pages: pages.length, written, drawn, cover: !!coverDone };
+}
+
+module.exports = {
+  db, DB_PATH, DATA_DIR, IMAGE_DIR, listBooks, getBook, createBook, updateBook, deleteBook,
+  listPages, getPage, updatePage, setPageCount, reorderPages, insertPageAfter, deletePage,
+  saveDrawing, drawingPath, progress,
+};

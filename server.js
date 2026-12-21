@@ -1,0 +1,135 @@
+'use strict';
+const express = require('express');
+const path = require('node:path');
+const fs = require('node:fs');
+const store = require('./src/db');
+const auth = require('./src/auth');
+const { buildPdf } = require('./src/pdf');
+const { scheduleBackups, runBackup } = require('./src/backup');
+
+if (!process.env.BOOKIT_PASSWORD) {
+  console.error('Erreur : définissez le mot de passe dans BOOKIT_PASSWORD (fichier .env).');
+  process.exit(1);
+}
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', false);
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+app.use(express.json({ limit: '1mb' }));
+
+// Fichiers de l'interface et police.
+app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
+app.use('/fonts', express.static(path.join(path.dirname(require.resolve('@fontsource/andika/package.json')), 'files')));
+
+// Connexion.
+app.post('/api/login', (req, res) => {
+  if (auth.throttle(req)) return res.status(429).json({ error: 'Trop d\'essais. Réessayez dans quelques minutes.' });
+  if (!auth.passwordOk(req.body && req.body.password)) return res.status(401).json({ error: 'Mot de passe incorrect.' });
+  auth.setSession(res);
+  res.json({ ok: true });
+});
+app.post('/api/logout', (req, res) => { auth.clearSession(res); res.json({ ok: true }); });
+app.get('/api/me', (req, res) => res.json({ loggedIn: auth.tokenOk(auth.readCookie(req)) }));
+
+const api = express.Router();
+api.use(auth.requireAuth);
+
+const bookOr404 = (req, res) => {
+  const book = store.getBook(req.params.id);
+  if (!book) res.status(404).json({ error: 'Livre introuvable.' });
+  return book;
+};
+const pageOr404 = (req, res) => {
+  const page = store.getPage(req.params.pageId);
+  if (!page) res.status(404).json({ error: 'Page introuvable.' });
+  return page;
+};
+
+api.get('/books', (req, res) => res.json(store.listBooks()));
+api.post('/books', (req, res) => res.json(store.createBook()));
+api.get('/books/:id', (req, res) => {
+  const book = bookOr404(req, res);
+  if (book) res.json({ book, pages: store.listPages(book.id), progress: store.progress(book.id) });
+});
+api.patch('/books/:id', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  const book = store.updateBook(req.params.id, req.body || {});
+  res.json({ book, progress: store.progress(book.id) });
+});
+api.delete('/books/:id', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  store.deleteBook(req.params.id);
+  res.json({ ok: true });
+});
+api.post('/books/:id/page-count', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  res.json(store.setPageCount(req.params.id, Number(req.body.count) || 12));
+});
+api.post('/books/:id/reorder', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  const pages = store.reorderPages(req.params.id, Array.isArray(req.body.ids) ? req.body.ids : []);
+  if (!pages) return res.status(400).json({ error: 'Ordre invalide.' });
+  res.json(pages);
+});
+api.post('/books/:id/pages', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  res.json(store.insertPageAfter(req.params.id, Number(req.body.afterIdx)));
+});
+api.patch('/pages/:pageId', (req, res) => {
+  if (!pageOr404(req, res)) return;
+  res.json(store.updatePage(req.params.pageId, req.body || {}));
+});
+api.delete('/pages/:pageId', (req, res) => {
+  if (!pageOr404(req, res)) return;
+  const pages = store.deletePage(req.params.pageId);
+  if (!pages) return res.status(400).json({ error: 'Cette page ne peut pas être supprimée.' });
+  res.json(pages);
+});
+
+// Dessins : envoyés en PNG (un fichier par calque).
+api.put('/pages/:pageId/drawing/:layer', express.raw({ type: 'image/png', limit: '15mb' }), (req, res) => {
+  if (!pageOr404(req, res)) return;
+  if (!['lines', 'colors'].includes(req.params.layer)) return res.status(400).json({ error: 'Calque inconnu.' });
+  const buf = req.body;
+  if (!Buffer.isBuffer(buf) || buf.length < 8 || buf.readUInt32BE(0) !== 0x89504e47) {
+    return res.status(400).json({ error: 'Image invalide.' });
+  }
+  res.json(store.saveDrawing(req.params.pageId, { [req.params.layer]: buf }));
+});
+api.get('/pages/:pageId/drawing/:layer', (req, res) => {
+  if (!pageOr404(req, res)) return;
+  let file;
+  try { file = store.drawingPath(req.params.pageId, req.params.layer); } catch { return res.status(400).end(); }
+  if (!fs.existsSync(file)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(file);
+});
+
+api.get('/books/:id/pdf', (req, res) => {
+  const book = bookOr404(req, res);
+  if (!book) return;
+  const name = (book.title || 'mon-livre').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'mon-livre';
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${name}.pdf"`);
+  try { buildPdf(book.id, res); } catch (e) { console.error(e); if (!res.headersSent) res.status(500).end(); }
+});
+
+api.post('/backup', (req, res) => {
+  try { res.json({ ok: true, path: runBackup() }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.use('/api', api);
+app.use('/api', (req, res) => res.status(404).json({ error: 'Introuvable.' }));
+app.get('/{*splat}', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+const PORT = Number(process.env.PORT || 3000);
+app.listen(PORT, () => {
+  console.log(`BookIt est prêt sur le port ${PORT}`);
+  scheduleBackups();
+});

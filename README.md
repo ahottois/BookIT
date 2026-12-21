@@ -21,7 +21,7 @@ Le dépôt GitHub est privé : la première fois, GitHub vous demandera votre no
 ```bash
 sudo apt-get install -y git
 cd /opt
-sudo git clone https://github.com/VOTRE-COMPTE/bookit.git
+sudo git clone https://github.com/ahottois/bookit.git
 cd bookit
 ```
 

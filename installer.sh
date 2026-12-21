@@ -31,13 +31,9 @@ if [ ! -f .env ]; then
   done
   sed -i "s|^BOOKIT_LAN_IP=.*|BOOKIT_LAN_IP=${LAN_IP}|" .env
   # Le mot de passe est écrit tel quel, sans interprétation.
-  python3 - "$PASS" <<'PY' 2>/dev/null || awk -v p="$PASS" 'BEGIN{FS=OFS="="} /^BOOKIT_PASSWORD=/{print "BOOKIT_PASSWORD", p; next} {print}' .env > .env.tmp && mv .env.tmp .env
-import sys, re
-p = sys.argv[1]
-s = open('.env').read()
-s = re.sub(r'^BOOKIT_PASSWORD=.*$', lambda m: 'BOOKIT_PASSWORD=' + p, s, flags=re.M)
-open('.env', 'w').write(s)
-PY
+  grep -v '^BOOKIT_PASSWORD=' .env > .env.tmp
+  printf 'BOOKIT_PASSWORD=%s\n' "$PASS" >> .env.tmp
+  mv .env.tmp .env
   chmod 600 .env
   vert "Réglages enregistrés dans le fichier .env"
 else

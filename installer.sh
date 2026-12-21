@@ -16,6 +16,14 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
   apt-get install -y docker.io docker-compose-v2 || apt-get install -y docker.io docker-compose-plugin
   systemctl enable --now docker
 fi
+if ! docker info >/dev/null 2>&1; then
+  echo "Démarrage du service Docker..."
+  systemctl enable --now docker.socket docker.service 2>/dev/null || systemctl enable --now docker
+  for _ in $(seq 1 20); do docker info >/dev/null 2>&1 && break; sleep 1; done
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo "Docker ne démarre pas. Regardez : sudo systemctl status docker"; exit 1
+fi
 vert "Docker est prêt : $(docker --version)"
 
 info "2. Réglages"

@@ -77,8 +77,7 @@
       h('div', { class: 'brand', onclick: () => go('#/') }, '📖 BookIt'),
       h('div', { class: 'spacer' }), saver.el, extra || null,
       h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/lire') }, '📚 Lecture'),
-      h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/reglages') }, '⚙️ Réglages'),
-      h('button', { class: 'btn-ghost btn-small', title: 'Fermer l\'atelier : il faudra le mot de passe pour modifier à nouveau', onclick: async () => { await api('/logout', { method: 'POST' }); go('#/lire'); } }, '🔒 Quitter'));
+      h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/reglages') }, '⚙️ Réglages'));
   }
 
   // ---------- Écran : connexion ----------
@@ -87,13 +86,13 @@
     const pwd = h('input', { type: 'password', placeholder: 'Mot de passe', autocomplete: 'current-password' });
     const form = h('form', { class: 'card login', onsubmit: async (e) => {
       e.preventDefault(); err.textContent = '';
-      try { await api('/login', { method: 'POST', body: { password: pwd.value } }); go('#/'); }
+      try { await api('/login', { method: 'POST', body: { password: pwd.value } }); go('#/reglages'); }
       catch (ex) { err.textContent = ex.message; pwd.select(); }
     } },
-    h('div', { class: 'logo' }, '✏️'), h('h1', {}, 'Entrer dans l\'atelier'),
-    h('p', { class: 'muted' }, 'Pour écrire, dessiner ou modifier les livres, il faut le mot de passe.'),
+    h('div', { class: 'logo' }, '⚙️'), h('h1', {}, 'Réglages'),
+    h('p', { class: 'muted' }, 'Les réglages (clé Gemini, limite d\'essais payants) sont protégés par le mot de passe.'),
     pwd, h('div', { style: 'height:14px' }), h('button', { class: 'btn-main', type: 'submit', style: 'width:100%' }, 'Entrer'), err,
-    h('div', { style: 'height:10px' }), h('button', { class: 'btn-ghost', type: 'button', style: 'width:100%', onclick: () => go('#/lire') }, '📚 Retour à la lecture'));
+    h('div', { style: 'height:10px' }), h('button', { class: 'btn-ghost', type: 'button', style: 'width:100%', onclick: () => go('#/') }, '← Retour aux livres'));
     $app.replaceChildren(form);
     pwd.focus();
   }
@@ -112,8 +111,7 @@
     $app.replaceChildren(
       h('div', { class: 'topbar' },
         h('div', { class: 'brand', onclick: () => go('#/lire') }, '📖 BookIt'), h('div', { class: 'spacer' }),
-        loggedIn ? h('button', { class: 'btn-main btn-small', onclick: () => go('#/') }, '✏️ Retour à l\'atelier')
-          : h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/connexion') }, '✏️ Modifier les livres (mot de passe)')),
+        h('button', { class: 'btn-main btn-small', onclick: () => go('#/') }, '✏️ Écrire et modifier')),
       h('div', { class: 'wrap' },
         h('h1', {}, '📚 Nos livres'),
         h('p', { class: 'muted' }, books.length ? 'Touchez un livre pour le lire, avec les images qui bougent et la voix qui raconte.' : 'Il n\'y a pas encore de livre à lire. Ils apparaîtront ici dès qu\'ils auront du texte.'),
@@ -141,6 +139,7 @@
           h('div', { class: 'progress' }, h('div', { style: `width:${b.progress.percent}%` })),
           h('a', { class: 'export-link', href: `/api/books/${b.id}/export`, title: 'Enregistrer tout le livre dans un fichier (pour le garder, l\'envoyer ou le réimporter)', onclick: (e) => e.stopPropagation() }, '💾 Exporter')))));
     // Réimporter un livre exporté (fichier .bookit) : il arrive comme un nouveau livre.
+    const trashBox = h('div', { style: 'margin-top:18px' });
     const fileIn = h('input', { type: 'file', accept: '.bookit,application/json', style: 'display:none', onchange: async () => {
       const f = fileIn.files[0]; if (!f) return;
       try {
@@ -155,7 +154,17 @@
       h('h1', {}, 'Ma bibliothèque'),
       h('p', { class: 'muted' }, books.length ? 'Touchez un livre pour continuer là où vous vous étiez arrêtée.' : 'Votre premier livre vous attend. Touchez le grand bouton pour commencer !'),
       shelf,
-      h('p', { style: 'margin-top:22px' }, fileIn, h('button', { class: 'btn-ghost', onclick: () => fileIn.click() }, '📥 Importer un livre (fichier .bookit)'))));
+      h('p', { style: 'margin-top:22px' }, fileIn, h('button', { class: 'btn-ghost', onclick: () => fileIn.click() }, '📥 Importer un livre (fichier .bookit)')),
+      trashBox));
+    // Corbeille : les livres supprimés peuvent être récupérés.
+    api('/trash').then((list) => {
+      if (!list.length) return;
+      trashBox.replaceChildren(h('details', { class: 'card' },
+        h('summary', {}, `🗑️ Livres supprimés (${list.length}) : on peut les récupérer`),
+        ...list.map((t) => h('div', { class: 'check-row' },
+          h('div', {}, h('b', {}, t.title || 'Livre sans titre'), ' ', h('span', { class: 'muted' }, `supprimé le ${new Date(t.deletedAt).toLocaleDateString('fr-FR')}`)),
+          h('button', { class: 'btn-ghost btn-small', onclick: async () => { await api(`/trash/${t.id}/restore`, { method: 'POST' }); toast('Livre récupéré ! 📚'); viewLibrary(); } }, '↩️ Récupérer')))));
+    }).catch(() => {});
   }
   function thumbImgs(pageId) {
     return [h('img', { src: `/api/pages/${pageId}/drawing/colors`, alt: '', onerror: (e) => e.target.remove() }),
@@ -616,7 +625,7 @@
         h('button', { class: 'btn-ghost', onclick: () => go(`#/livre/${id}/pages`) }, '← Retour aux pages'),
         h('button', { class: 'btn-ghost btn-danger', onclick: async () => {
           if (!confirm('Supprimer définitivement ce livre et tous ses dessins ?')) return;
-          if (!confirm('Vraiment ? Cette action ne peut pas être annulée.')) return;
+          if (!confirm('Vraiment ? (Il restera récupérable dans « Livres supprimés », en bas de la bibliothèque.)')) return;
           await api(`/books/${id}`, { method: 'DELETE' }); go('#/');
         } }, 'Supprimer ce livre')));
     setTimeout(refreshPreview, 300);
@@ -727,8 +736,7 @@
       const me = await fetch('/api/me').then((r) => r.json());
       // Sans mot de passe : la lecture seule. Toute autre page demande le mot de passe.
       if (parts[0] === 'lire') return await viewReading(me.loggedIn);
-      if (!me.loggedIn) return (parts[0] ? go('#/connexion') : go('#/lire'));
-      if (parts[0] === 'reglages') return await viewSettings();
+      if (parts[0] === 'reglages') return me.loggedIn ? await viewSettings() : go('#/connexion');
       if (parts[0] === 'livre' && parts[1]) {
         const id = parts[1];
         if (parts[2] === 'verifier') return await viewCheck(id);

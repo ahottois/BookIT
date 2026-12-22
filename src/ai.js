@@ -108,7 +108,14 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
     ];
     if (instruction) lines.push(`Extra wish from the author (in French): "${instruction}".`);
   }
-  return [...refLines(refs, mode), ...lines, ...COMMON, ...contextLines(ctx)].filter(Boolean).join(' ');
+  let out = [...refLines(refs, mode), ...lines, ...COMMON, ...contextLines(ctx)].filter(Boolean).join(' ');
+  // Un décor coché devient le fond : on enlève alors la consigne de fond blanc, et on autorise à recomposer un peu.
+  if ((refs || []).some((r) => r.label.startsWith('a setting'))) {
+    out = out.replace(/,? ?white or very simple light background around the subject/gi, '')
+      .replace('Keep exactly the same characters, composition, poses,', 'Keep exactly the same characters, poses,')
+      + ' The chosen place fills the whole background behind the characters.';
+  }
+  return out;
 }
 
 async function callLocal(path, body) {

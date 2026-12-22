@@ -27,3 +27,25 @@ services:
     tmpfs:
       - /tmp
     mem_limit: 512m
+
+  # Voix naturelle gratuite (facultative) : aucun port ouvert, seul BookIt peut lui parler.
+  # Limitée en processeur et en mémoire pour ne pas gêner le reste du serveur.
+  voix:
+    profiles: ["voix"]
+    build:
+      context: ./voix
+      network: host
+    container_name: bookit-voix
+    restart: unless-stopped
+    environment:
+      - VOIX_THREADS=4
+    cpus: 4
+    mem_limit: 2g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp
+

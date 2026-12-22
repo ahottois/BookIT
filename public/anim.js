@@ -80,7 +80,7 @@
       : await fetch('/api/voices').then((r) => r.json()).catch(() => ({ options: [], provider: 'navigateur', voice: '' }));
     const voiceSel = h('select', { class: 'voice-sel', onchange: () => { pause(); prepareVoices(); } },
       h('option', { value: 'aucune|' }, '🔇 Sans voix'),
-      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, o.provider === 'inclus' ? 'Avec la voix' : o.provider === 'mavoix' ? '🎤 Ma voix' : `${o.provider === 'gemini' ? '☁️ Gemini' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
+      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, o.provider === 'inclus' ? 'Avec la voix' : o.provider === 'mavoix' ? '🎤 Ma voix' : `${o.provider === 'gemini' ? '☁️ Gemini' : o.provider === 'naturel' ? '🌿 Naturelle' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
     // « Ma voix » : proposée dès qu'au moins une page a été enregistrée.
     let myVoice = OFFLINE ? {} : await fetch(`/api/books/${book.id}/myvoice`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
     const myOpt = h('option', { value: 'mavoix|' }, '🎤 Ma voix (enregistrée)');

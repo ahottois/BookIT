@@ -138,7 +138,7 @@ api.put('/settings', (req, res) => {
     if (u && !/^https?:\/\/[^\s/]+(:\d+)?(\/[^\s]*)?$/.test(u)) return res.status(400).json({ error: 'L\'adresse doit ressembler à http://192.168.2.50:7860' });
     store.setSetting('localAiUrl', u);
   }
-  if (typeof b.ttsProvider === 'string' && ['maison', 'gemini', 'navigateur'].includes(b.ttsProvider)) {
+  if (typeof b.ttsProvider === 'string' && ['naturel', 'maison', 'gemini', 'navigateur'].includes(b.ttsProvider)) {
     store.setSetting('ttsProvider', b.ttsProvider);
     store.setSetting('ttsVoice', typeof b.ttsVoice === 'string' ? b.ttsVoice.slice(0, 40) : '');
   }
@@ -249,7 +249,7 @@ api.get('/pages/:pageId/drawing/:layer', (req, res) => {
 api.get('/voices', (req, res) => res.json({ options: tts.options(), ...tts.defaults() }));
 api.post('/voice', async (req, res) => {
   const { provider, voice, text } = req.body || {};
-  if (!req.loggedIn && provider !== 'maison' && !tts.isCached(String(provider || ''), String(voice || ''), String(text || ''))) {
+  if (!req.loggedIn && provider !== 'maison' && provider !== 'naturel' && !tts.isCached(String(provider || ''), String(voice || ''), String(text || ''))) {
     return res.status(401).json({ error: 'Cette voix n\'est pas encore enregistrée. Il faut le mot de passe pour la créer.' });
   }
   try {

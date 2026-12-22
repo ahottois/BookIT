@@ -76,6 +76,16 @@ ADRESSE="http://${LAN_IP}:${PORT}"
 HPORT=$(grep '^BOOKIT_HTTPS_PORT=' .env | cut -d= -f2); HPORT=${HPORT:-8443}
 ADRESSE_S="https://${LAN_IP}:${HPORT}"
 
+# Voix naturelle gratuite (facultative, ~2 Go). Pour ne pas l'installer : BOOKIT_VOIX=non dans .env
+if ! grep -q '^BOOKIT_VOIX=non' .env; then
+  info "4b. Voix naturelle gratuite (la première fois, cela peut prendre 10 minutes)"
+  if docker compose --profile voix up -d --build voix; then
+    echo "Voix naturelle installée. Elle apparaîtra dans BookIt d'ici une minute (« 🌿 Voix naturelle »)."
+  else
+    echo "Attention : la voix naturelle n'a pas pu être installée. BookIt marche sans elle (voix Maison et Gemini)."
+  fi
+fi
+
 # Si Ollama tourne déjà dans Docker sur ce serveur, on relie BookIt à son réseau (sans rien ouvrir de plus).
 for C in $(docker ps --format '{{.Names}}' | grep -i '^ollama' || true); do
   for NET in $(docker inspect "$C" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'); do

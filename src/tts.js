@@ -30,8 +30,31 @@ function piperAvailable() {
 }
 function piperModel(v) { return path.join(PIPER_VOICES_DIR, `fr_FR-${v}.onnx`); }
 
+// Voix naturelle (service « bookit-voix », facultatif) : on vérifie régulièrement s'il répond.
+const NATUREL_URL = (process.env.BOOKIT_VOIX_URL || 'http://bookit-voix:8000').replace(/\/+$/, '');
+const NATUREL_LABELS = { estelle: 'Estelle (femme, naturelle)' };
+let naturel = { ok: false, voices: [] };
+async function checkNaturel() {
+  try {
+    const r = await fetch(`${NATUREL_URL}/health`, { signal: AbortSignal.timeout(3000) });
+    const j = r.ok ? await r.json() : null;
+    naturel = j && j.ok ? { ok: true, voices: j.voices || [] } : { ok: false, voices: [] };
+  } catch { naturel = { ok: false, voices: [] }; }
+}
+checkNaturel(); setInterval(checkNaturel, 30000).unref();
+
+async function synthNaturel(voice, text, out) {
+  let res;
+  try {
+    res = await fetch(`${NATUREL_URL}/tts`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice }), signal: AbortSignal.timeout(600000) });
+  } catch (e) { throw Object.assign(new Error('La voix naturelle ne répond pas. Est-elle installée ?'), { status: 502 }); }
+  if (!res.ok) { console.error('[voix naturelle]', res.status, (await res.text()).slice(0, 300)); throw Object.assign(new Error('La voix naturelle n\'a pas réussi à lire ce texte.'), { status: 502 }); }
+  fs.writeFileSync(out, Buffer.from(await res.arrayBuffer()));
+}
+
 function options() {
   const list = [];
+  if (naturel.ok) list.push({ provider: 'naturel', label: '🌿 Voix naturelle (gratuite)', voices: naturel.voices.map((id) => ({ id, label: NATUREL_LABELS[id] || id })) });
   if (piperAvailable()) {
     list.push({ provider: 'maison', label: '🏠 Voix de la maison (gratuite)', voices: Object.entries(PIPER_VOICES).filter(([v]) => fs.existsSync(piperModel(v))).map(([id, label]) => ({ id, label })) });
   }
@@ -118,7 +141,14 @@ async function voiceFile(provider, voice, text) {
           if (voice === 'siwis-medium') throw Object.assign(new Error('La voix de la maison n\'a pas réussi à lire ce texte. Essayez une autre voix.'), { status: 502 });
           await synthPiper('siwis-medium', t, tmp); // autre voix de secours
         }
-      } else if (provider === 'gemini') await synthGemini(voice, t, tmp);
+      } else if (provider === 'naturel') {
+        await synthNaturel(voice, t, tmp);
+      } else if (provider === 'gemini') {
+        try { await synthGemini(voice, t, tmp); } catch (e) {
+          console.error('[voix gemini]', e.message);
+          throw e.status === 400 ? e : Object.assign(new Error('La voix Gemini n\'a pas répondu. Réessayez dans un moment, ou choisissez une voix gratuite.'), { status: 502 });
+        }
+      }
       else throw Object.assign(new Error('Voix inconnue.'), { status: 400 });
       fs.renameSync(tmp, out);
       return { key, file: out, cached: false };

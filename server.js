@@ -73,6 +73,50 @@ api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
   }
 });
 
+// Page « Réglages » : clés et adresses des IA. La clé n'est jamais renvoyée en entier.
+function settingsOut() {
+  const key = ai.cfg.apiKey;
+  return {
+    geminiKeySet: !!key, geminiKeyHint: key ? `••••${key.slice(-4)}` : '',
+    localAiUrl: ai.cfg.localUrl, aiDailyLimit: ai.cfg.dailyLimit, aiRemaining: ai.remaining(),
+  };
+}
+api.get('/settings', (req, res) => res.json(settingsOut()));
+api.put('/settings', (req, res) => {
+  const b = req.body || {};
+  if (typeof b.geminiKey === 'string') {
+    const k = b.geminiKey.trim();
+    if (k && !/^[A-Za-z0-9_\-.]{20,200}$/.test(k)) return res.status(400).json({ error: 'Cette clé ne ressemble pas à une clé Google (elle commence souvent par « AIza »).' });
+    store.setSetting('geminiKey', k);
+  }
+  if (typeof b.localAiUrl === 'string') {
+    const u = b.localAiUrl.trim().replace(/\/+$/, '');
+    if (u && !/^https?:\/\/[^\s/]+(:\d+)?(\/[^\s]*)?$/.test(u)) return res.status(400).json({ error: 'L\'adresse doit ressembler à http://192.168.2.50:7860' });
+    store.setSetting('localAiUrl', u);
+  }
+  if (b.aiDailyLimit !== undefined) {
+    const n = Math.round(Number(b.aiDailyLimit));
+    if (!(n >= 0 && n <= 500)) return res.status(400).json({ error: 'La limite doit être un nombre entre 0 et 500.' });
+    store.setSetting('aiDailyLimit', n);
+  }
+  res.json(settingsOut());
+});
+api.post('/settings/test', async (req, res) => {
+  const { kind, value } = req.body || {};
+  if (kind === 'gemini') {
+    const key = (typeof value === 'string' && value.trim()) || ai.cfg.apiKey;
+    if (!key) return res.json({ ok: false, message: 'Aucune clé enregistrée.' });
+    return res.json(await ai.testGemini(key));
+  }
+  if (kind === 'local') {
+    const url = (typeof value === 'string' && value.trim()) || ai.cfg.localUrl;
+    if (!url) return res.json({ ok: false, message: 'Aucune adresse enregistrée.' });
+    if (!/^https?:\/\//.test(url)) return res.json({ ok: false, message: 'L\'adresse doit commencer par http://' });
+    return res.json(await ai.testLocal(url));
+  }
+  res.status(400).json({ error: 'Test inconnu.' });
+});
+
 api.get('/books', (req, res) => res.json(store.listBooks()));
 api.post('/books', (req, res) => res.json(store.createBook()));
 api.get('/books/:id', (req, res) => {

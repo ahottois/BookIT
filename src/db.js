@@ -32,6 +32,7 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS pages_book ON pages(book_id, kind, idx);
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
 const now = () => new Date().toISOString();
@@ -215,6 +216,16 @@ function removeDrawingFiles(pageId) {
   for (const layer of LAYERS) fs.rmSync(drawingPath(pageId, layer), { force: true });
 }
 
+// Réglages modifiables depuis la page « Réglages » de l'application.
+function getSetting(key) {
+  const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return r ? r.value : null;
+}
+function setSetting(key, value) {
+  if (value === null || value === undefined) db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+  else db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, String(value));
+}
+
 function progress(bookId) {
   const book = getBook(bookId);
   const pages = db.prepare("SELECT text, has_drawing FROM pages WHERE book_id = ? AND kind = 'page'").all(bookId);
@@ -238,5 +249,5 @@ function progress(bookId) {
 module.exports = {
   db, DB_PATH, DATA_DIR, IMAGE_DIR, listBooks, getBook, createBook, updateBook, deleteBook,
   listPages, getPage, updatePage, setPageCount, reorderPages, insertPageAfter, deletePage,
-  saveDrawing, drawingPath, progress,
+  saveDrawing, drawingPath, progress, getSetting, setSetting,
 };

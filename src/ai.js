@@ -1,11 +1,16 @@
 'use strict';
 // Embellissement d'un dessin par l'IA (Google Gemini, « Nano Banana »).
-// Actif seulement si GEMINI_API_KEY est défini dans le fichier .env.
+// Les réglages se font dans la page « Réglages » de BookIt (le fichier .env sert de valeur par défaut).
+const { getSetting } = require('./db');
 
-const API_KEY = process.env.GEMINI_API_KEY || '';
+const API_KEY_DEFAULT = process.env.GEMINI_API_KEY || '';
 const MODEL = process.env.BOOKIT_AI_MODEL || 'gemini-nano-banana-2.1';
 const BASE = process.env.BOOKIT_GEMINI_BASE || 'https://generativelanguage.googleapis.com';
-const DAILY_LIMIT = Number(process.env.BOOKIT_AI_DAILY_LIMIT || 30);
+const cfg = {
+  get apiKey() { return getSetting('geminiKey') ?? API_KEY_DEFAULT; },
+  get localUrl() { return (getSetting('localAiUrl') ?? (process.env.BOOKIT_LOCAL_AI_URL || '')).replace(/\/+$/, ''); },
+  get dailyLimit() { return Number(getSetting('aiDailyLimit') ?? (process.env.BOOKIT_AI_DAILY_LIMIT || 30)); },
+};
 
 const STYLES = {
   aquarelle: 'soft watercolor and gouache coloring with gentle textures, warm and cozy palette',
@@ -15,7 +20,6 @@ const STYLES = {
 
 // IA locale (gratuite) : un serveur compatible Stable Diffusion WebUI / Forge (API /sdapi/v1/img2img),
 // sur ce serveur ou sur un autre PC de la maison équipé d'une carte graphique.
-const LOCAL_URL = (process.env.BOOKIT_LOCAL_AI_URL || '').replace(/\/+$/, '');
 const LOCAL_STRENGTH = { aquarelle: 0.55, crayons: 0.55, fidele: 0.35 };
 const LOCAL_STYLE_WORDS = {
   aquarelle: 'soft watercolor, gouache, warm cozy colors',
@@ -28,15 +32,15 @@ let used = 0;
 
 function providers() {
   const list = [];
-  if (LOCAL_URL) list.push('local');
-  if (API_KEY) list.push('gemini');
+  if (cfg.localUrl) list.push('local');
+  if (cfg.apiKey) list.push('gemini');
   return list;
 }
 function enabled() { return providers().length > 0; }
 function remaining() {
   const today = new Date().toISOString().slice(0, 10);
   if (today !== day) { day = today; used = 0; }
-  return Math.max(0, DAILY_LIMIT - used);
+  return Math.max(0, cfg.dailyLimit - used);
 }
 
 function buildPrompt({ style, kind, heroName, heroDesc, age, note }) {
@@ -67,7 +71,7 @@ async function embellishLocal({ pngBase64, style, kind, heroDesc }) {
   ].filter(Boolean).join(', ');
   let res;
   try {
-    res = await fetch(`${LOCAL_URL}/sdapi/v1/img2img`, {
+    res = await fetch(`${cfg.localUrl}/sdapi/v1/img2img`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -91,11 +95,11 @@ async function embellishLocal({ pngBase64, style, kind, heroDesc }) {
 }
 
 async function embellish({ pngBase64, provider, ...ctx }) {
-  if (provider === 'local' || (!provider && LOCAL_URL && !API_KEY)) {
-    if (!LOCAL_URL) throw Object.assign(new Error('L\'IA de la maison n\'est pas installée.'), { status: 400 });
+  if (provider === 'local' || (!provider && cfg.localUrl && !cfg.apiKey)) {
+    if (!cfg.localUrl) throw Object.assign(new Error('L\'IA de la maison n\'est pas installée.'), { status: 400 });
     return embellishLocal({ pngBase64, ...ctx });
   }
-  if (!API_KEY) throw Object.assign(new Error('L\'IA n\'est pas activée sur ce serveur.'), { status: 400 });
+  if (!cfg.apiKey) throw Object.assign(new Error('L\'IA n\'est pas activée sur ce serveur.'), { status: 400 });
   if (remaining() <= 0) throw Object.assign(new Error('La limite d\'essais pour aujourd\'hui est atteinte. On réessaie demain !'), { status: 429 });
   used++;
   const url = `${BASE}/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`;
@@ -105,7 +109,7 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   };
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(120000),
   });
@@ -123,4 +127,19 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   return { mime: img.mimeType || img.mime_type || 'image/png', data: img.data, remaining: remaining() };
 }
 
-module.exports = { enabled, providers, remaining, embellish, buildPrompt, STYLES };
+// Vérifications gratuites depuis la page « Réglages ».
+async function testGemini(key) {
+  const res = await fetch(`${BASE}/v1beta/models?pageSize=1`, { headers: { 'x-goog-api-key': key }, signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (!res) return { ok: false, message: 'Google ne répond pas. Le serveur a-t-il accès à Internet ?' };
+  if (res.ok) return { ok: true, message: 'La clé fonctionne.' };
+  return { ok: false, message: res.status === 400 || res.status === 403 ? 'Cette clé est refusée par Google. Vérifiez-la.' : `Google a répondu une erreur (${res.status}).` };
+}
+async function testLocal(url) {
+  const res = await fetch(`${url.replace(/\/+$/, '')}/sdapi/v1/sd-models`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
+  if (!res) return { ok: false, message: 'Aucune réponse à cette adresse. Le PC est-il allumé, et l\'IA lancée avec --api --listen ?' };
+  if (!res.ok) return { ok: false, message: `L'adresse répond, mais pas comme une IA Stable Diffusion (${res.status}).` };
+  const models = await res.json().catch(() => []);
+  return { ok: true, message: `L'IA de la maison répond${models.length ? ` (${models.length} modèle${models.length > 1 ? 's' : ''})` : ''}.` };
+}
+
+module.exports = { testGemini, testLocal, cfg, enabled, providers, remaining, embellish, buildPrompt, STYLES };

@@ -53,13 +53,36 @@ mkdir -p donnees sauvegardes
 chown -R 1000:1000 donnees sauvegardes
 vert "Dossiers prêts : $(pwd)/donnees et $(pwd)/sauvegardes"
 
-info "4. Construction et démarrage de BookIt"
+info "4. Construction et démarrage de BookIt (quelques minutes la première fois)"
 docker compose up -d --build
-sleep 3
-docker compose ps
 
 LAN_IP=$(grep '^BOOKIT_LAN_IP=' .env | cut -d= -f2)
 PORT=$(grep '^BOOKIT_PORT=' .env | cut -d= -f2); PORT=${PORT:-8080}
+ADRESSE="http://${LAN_IP}:${PORT}"
+
+info "5. Vérification"
+OK=0
+for _ in $(seq 1 30); do
+  if curl -fsS -o /dev/null "${ADRESSE}/api/me" 2>/dev/null || wget -qO /dev/null "${ADRESSE}/api/me" 2>/dev/null; then OK=1; break; fi
+  sleep 2
+done
+
 echo
-vert "BookIt est installé !"
-echo "Ouvrez ce lien sur l'ordinateur de la maison :  http://${LAN_IP}:${PORT}"
+if [ "$OK" = 1 ]; then
+  printf '\033[1;32m'
+  echo "  ╔══════════════════════════════════════════════════════════╗"
+  echo "  ║   BookIt est installé et fonctionne !                    ║"
+  echo "  ║                                                          ║"
+  printf "  ║   Adresse web :  %-40s║\n" "$ADRESSE"
+  echo "  ║                                                          ║"
+  echo "  ║   Ouvrez cette adresse dans le navigateur du PC de la    ║"
+  echo "  ║   maison et ajoutez-la en favori.                        ║"
+  echo "  ║   Les clés IA se règlent dans BookIt : ⚙️  Réglages.      ║"
+  echo "  ╚══════════════════════════════════════════════════════════╝"
+  printf '\033[0m'
+else
+  echo "BookIt a été lancé, mais ne répond pas encore à l'adresse ${ADRESSE}."
+  echo "Attendez une minute puis ouvrez-la dans un navigateur."
+  echo "Si ça ne marche toujours pas, envoyez le résultat de :  sudo docker compose logs --tail 30"
+fi
+echo

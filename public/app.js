@@ -76,6 +76,7 @@
     return h('div', { class: 'topbar' },
       h('div', { class: 'brand', onclick: () => go('#/') }, '📖 BookIt'),
       h('div', { class: 'spacer' }), saver.el, extra || null,
+      h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/reglages') }, '⚙️ Réglages'),
       h('button', { class: 'btn-ghost btn-small', onclick: async () => { await api('/logout', { method: 'POST' }); go('#/connexion'); } }, 'Quitter'));
   }
 
@@ -433,6 +434,75 @@
     window.DrawStudio.open({ pageId: page.id, title, note, heroPageId, onClose: after, startImport });
   }
 
+  // ---------- Écran : réglages ----------
+  async function viewSettings() {
+    let st = await api('/settings');
+    const result = (el, r) => { el.textContent = (r.ok ? '✅ ' : '⚠️ ') + r.message; el.style.color = r.ok ? '#2f7a4f' : '#a33'; };
+
+    // Google Gemini (payant)
+    const keyInput = h('input', { type: 'password', placeholder: st.geminiKeySet ? `Clé enregistrée (${st.geminiKeyHint}). Collez-en une autre pour la changer.` : 'Collez ici votre clé (elle commence souvent par AIza…)', autocomplete: 'off' });
+    const keyMsg = h('div', { class: 'hint', style: 'margin-top:8px;min-height:1.4em' });
+    const keyState = h('div', { class: 'muted' });
+    const drawKeyState = () => keyState.replaceChildren(st.geminiKeySet ? `✅ Une clé est enregistrée (${st.geminiKeyHint}).` : 'Aucune clé enregistrée : l\'IA payante est désactivée.');
+    drawKeyState();
+
+    // IA locale (gratuite)
+    const urlInput = h('input', { type: 'text', placeholder: 'Par exemple : http://192.168.2.50:7860', value: st.localAiUrl || '' });
+    const urlMsg = h('div', { class: 'hint', style: 'margin-top:8px;min-height:1.4em' });
+
+    const limitInput = h('input', { type: 'text', inputmode: 'numeric', value: String(st.aiDailyLimit), style: 'max-width:140px' });
+    const limitMsg = h('div', { class: 'hint', style: 'margin-top:8px;min-height:1.4em' });
+
+    async function save(body, msgEl, okText) {
+      try { st = await api('/settings', { method: 'PUT', body }); result(msgEl, { ok: true, message: okText }); drawKeyState(); return true; }
+      catch (e) { result(msgEl, { ok: false, message: e.message }); return false; }
+    }
+
+    $app.replaceChildren(topbar(), h('div', { class: 'wrap', style: 'max-width:860px' },
+      h('h1', {}, '⚙️ Réglages'),
+      h('p', { class: 'muted' }, 'Ici, on branche les IA qui embellissent les dessins. Rien n\'est obligatoire : sans IA, BookIt marche très bien.'),
+
+      h('div', { class: 'card' },
+        h('h2', {}, '☁️ IA payante : Google Gemini'),
+        h('p', {}, 'Le meilleur résultat, pour environ 3 à 7 centimes par essai. Le dessin est envoyé à Google pour être traité.'),
+        h('ol', { class: 'muted', style: 'padding-left:22px' },
+          h('li', {}, 'Ouvrez ', h('a', { href: 'https://aistudio.google.com/apikey', target: '_blank', rel: 'noopener' }, 'aistudio.google.com/apikey'), ' et connectez-vous avec un compte Google.'),
+          h('li', {}, 'Cliquez sur « Create API key », puis activez la facturation (les images ne sont pas gratuites).'),
+          h('li', {}, 'Copiez la clé et collez-la ci-dessous.')),
+        keyState,
+        h('label', {}, 'Clé API Gemini'), keyInput,
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px' },
+          h('button', { class: 'btn-main', onclick: async () => {
+            if (!keyInput.value.trim()) { result(keyMsg, { ok: false, message: 'Collez d\'abord une clé.' }); return; }
+            const t = await api('/settings/test', { method: 'POST', body: { kind: 'gemini', value: keyInput.value } });
+            if (!t.ok) { result(keyMsg, t); return; }
+            if (await save({ geminiKey: keyInput.value }, keyMsg, 'Clé vérifiée et enregistrée.')) keyInput.value = '';
+          } }, 'Vérifier et enregistrer'),
+          h('button', { class: 'btn-ghost', onclick: async () => result(keyMsg, await api('/settings/test', { method: 'POST', body: { kind: 'gemini' } })) }, 'Tester la clé enregistrée'),
+          h('button', { class: 'btn-ghost btn-danger', onclick: async () => { if (confirm('Retirer la clé Gemini ?')) save({ geminiKey: '' }, keyMsg, 'Clé retirée.'); } }, 'Retirer la clé')),
+        keyMsg,
+        h('label', {}, 'Nombre maximum d\'essais payants par jour'),
+        h('p', { class: 'hint' }, `Pour garder le coût sous contrôle. Essais restants aujourd'hui : ${st.aiRemaining}.`),
+        h('div', { style: 'display:flex;gap:10px;align-items:center' }, limitInput,
+          h('button', { class: 'btn-ghost', onclick: () => save({ aiDailyLimit: limitInput.value }, limitMsg, 'Limite enregistrée.') }, 'Enregistrer')),
+        limitMsg),
+
+      h('div', { class: 'card' },
+        h('h2', {}, '🏠 IA gratuite : dans la maison'),
+        h('p', {}, 'Rien ne sort de la maison et c\'est gratuit, mais il faut un PC avec une carte graphique NVIDIA (8 Go ou plus) où tourne Stable Diffusion WebUI Forge, lancé avec les options --api --listen.'),
+        h('label', {}, 'Adresse de l\'IA de la maison'), urlInput,
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px' },
+          h('button', { class: 'btn-main', onclick: async () => {
+            const v = urlInput.value.trim();
+            if (v) { const t = await api('/settings/test', { method: 'POST', body: { kind: 'local', value: v } }); if (!t.ok) { result(urlMsg, t); if (!confirm('L\'IA ne répond pas pour l\'instant. Enregistrer l\'adresse quand même ?')) return; } }
+            save({ localAiUrl: v }, urlMsg, v ? 'Adresse enregistrée.' : 'IA de la maison retirée.');
+          } }, 'Vérifier et enregistrer'),
+          h('button', { class: 'btn-ghost', onclick: async () => result(urlMsg, await api('/settings/test', { method: 'POST', body: { kind: 'local', value: urlInput.value } })) }, 'Tester')),
+        urlMsg),
+
+      h('button', { class: 'btn-ghost', onclick: () => go('#/') }, '← Retour à ma bibliothèque')));
+  }
+
   // ---------- Navigation ----------
   async function route() {
     const hash = location.hash || '#/';
@@ -441,6 +511,7 @@
       if (parts[0] === 'connexion') return viewLogin();
       const me = await fetch('/api/me').then((r) => r.json());
       if (!me.loggedIn) return go('#/connexion');
+      if (parts[0] === 'reglages') return await viewSettings();
       if (parts[0] === 'livre' && parts[1]) {
         const id = parts[1];
         if (parts[2] === 'pages') return await viewPages(id, parts[3]);

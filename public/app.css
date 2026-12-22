@@ -203,3 +203,7 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .diff > div { background: #faf6f0; border-radius: 12px; padding: 10px 14px; }
 .diff > div:last-child { background: #eef7f0; }
 .diff p { margin: 4px 0 0; }
+.anim { position: fixed; inset: 0; background: #2b2622; display: grid; grid-template-rows: auto 1fr; z-index: 50; }
+.anim .draw-top { flex-wrap: wrap; }
+.anim-stage { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 10px; }
+.anim-stage canvas { border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.4); background: #fbf6ee; }

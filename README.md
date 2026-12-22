@@ -111,6 +111,15 @@ Il faut un PC avec une carte graphique NVIDIA (8 Go de mémoire vidéo ou plus c
 Sur ce PC, installez Stable Diffusion WebUI Forge et lancez-le avec les options `--api --listen`.
 Puis, dans BookIt, ⚙️ Réglages, indiquez son adresse (par exemple `http://192.168.2.50:7860`).
 
+## Le livre animé
+
+À l'étape 6, « 🎞️ Voir le livre animé » lit le livre comme un petit film : chaque illustration bouge
+doucement (zoom et travelling), le texte apparaît mot à mot, les pages se tournent, et le navigateur
+peut lire l'histoire à voix haute. Des effets (étoiles, pluie, neige, feuilles, bulles, cœurs…) sont
+choisis selon le texte, ou à la main pour chaque page dans l'atelier des pages.
+« 🎬 Enregistrer en vidéo » en fait un fichier vidéo à garder ou à partager (sans la voix).
+Tout se fait sur le PC : c'est gratuit.
+
 ## Vérifier mon livre
 
 Le bouton « 🔍 Vérifier mon livre » (en haut des étapes) liste gratuitement ce qu'il reste à faire :

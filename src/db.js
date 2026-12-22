@@ -41,7 +41,7 @@ const newId = () => crypto.randomBytes(9).toString('base64url');
 const BOOK_FIELDS = [
   'title', 'author', 'age', 'message', 'heroName', 'heroKind', 'heroLikes',
   'heroFears', 'heroDesc', 'storyStart', 'storyProblem', 'storyEnd',
-  'pageCount', 'step', 'dedication',
+  'pageCount', 'step', 'dedication', 'effects',
 ];
 
 function rowToBook(row) {
@@ -81,6 +81,7 @@ function updateBook(id, patch) {
   const data = {};
   for (const k of BOOK_FIELDS) {
     const v = k in patch ? patch[k] : book[k];
+    if (k === 'effects') { if (v && typeof v === 'object' && !Array.isArray(v)) data.effects = Object.fromEntries(Object.entries(v).slice(0, 200).map(([a, b]) => [String(a).slice(0, 40), String(b).slice(0, 20)])); continue; }
     if (v !== undefined) data[k] = typeof v === 'string' ? v.slice(0, 5000) : v;
   }
   db.prepare('UPDATE books SET data = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(data), now(), id);

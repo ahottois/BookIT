@@ -400,6 +400,15 @@
     desc.value = page.imageDesc;
     desc.addEventListener('input', () => { page.imageDesc = desc.value; saver.set(`page-desc-${page.id}`, () => api(`/pages/${page.id}`, { method: 'PATCH', body: { imageDesc: desc.value } })); });
 
+    const effects = { ...(book.effects || {}) };
+    const auto = window.AnimBook.autoEffect(`${page.text} ${page.imageDesc}`);
+    const effectSelect = h('select', { onchange: (e) => {
+      effects[page.id] = e.target.value; book.effects = effects;
+      saver.set('effects', () => api(`/books/${id}`, { method: 'PATCH', body: { effects } }), 100);
+    } }, Object.entries(window.AnimBook.EFFECTS).map(([k, v]) => {
+      const o = h('option', { value: k }, k === 'auto' ? `Automatique (${window.AnimBook.EFFECTS[auto]})` : v);
+      if ((effects[page.id] || 'auto') === k) o.selected = true; return o;
+    }));
     const [partName, partText] = PART_TXT[page.part] || ['', ''];
     const note = [page.text, page.imageDesc].filter(Boolean).join('\n\n');
     const editor = h('div', { class: 'card' },
@@ -421,7 +430,9 @@
           thumb(page, 'Pas encore de dessin'),
           h('div', { style: 'height:12px' }),
           h('button', { class: 'btn-main', style: 'width:100%', onclick: () => openDraw(page, `Page ${i + 1}`, [page.text, page.imageDesc].filter(Boolean).join('\n\n') || note, hero && hero.hasDrawing ? hero.id : null, () => viewPages(id, page.id)) },
-            page.hasDrawing ? '🎨 Continuer le dessin' : '🎨 Dessiner cette page'))),
+            page.hasDrawing ? '🎨 Continuer le dessin' : '🎨 Dessiner cette page'),
+          h('label', {}, '🎞️ Effet dans le livre animé'),
+          effectSelect)),
       h('div', { class: 'nav-row' },
         h('button', { class: 'btn-ghost', onclick: () => go(`#/livre/${id}/etape/4`) }, '← Le découpage'),
         i < pages.length - 1
@@ -524,6 +535,7 @@
       h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap;margin:14px 0' },
         h('button', { class: 'btn-ghost', onclick: async () => { refreshPreview(); } }, '🔄 Mettre à jour l\'aperçu'),
         h('button', { class: 'btn-ghost', onclick: () => go(`#/livre/${id}/verifier`) }, '🔍 Vérifier mon livre'),
+        h('button', { class: 'btn-main ai-btn', style: 'color:var(--ink)', onclick: () => window.AnimBook.open({ book, pages: data.pages, effects: book.effects }) }, '🎞️ Voir le livre animé'),
         h('a', { class: 'btn btn-main', href: `/api/books/${id}/pdf?download=1` }, '⬇️ Télécharger le PDF')),
       h('p', { class: 'hint' }, 'Pour imprimer : ouvrez le PDF, choisissez « A4 », orientation « Paysage », et « Taille réelle » (ou 100 %). Un papier un peu épais (120 g ou plus) rend les couleurs plus belles.'),
       frame,

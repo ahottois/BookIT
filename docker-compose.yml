@@ -1,6 +1,10 @@
 services:
   bookit:
-    build: .
+    build:
+      context: .
+      # La construction utilise directement le réseau du serveur : sur un serveur qui est aussi
+      # le routeur, le réseau interne de Docker n'a souvent pas accès au DNS ni à Internet.
+      network: host
     container_name: bookit
     restart: unless-stopped
     env_file: .env

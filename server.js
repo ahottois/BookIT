@@ -304,7 +304,7 @@ api.get('/books/:id/check', async (req, res) => {
 });
 api.post('/books/:id/review', async (req, res) => {
   if (!bookOr404(req, res)) return;
-  try { res.json(await review.aiReview(req.params.id, (req.body || {}).provider === 'local' ? 'local' : (req.body || {}).provider === 'gemini' ? 'gemini' : undefined)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  try { res.json(await review.aiReview(req.params.id, (req.body || {}).provider === 'local' ? 'local' : (req.body || {}).provider === 'gemini' ? 'gemini' : undefined, (req.body || {}).force === true)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 api.get('/books/:id/pdf', (req, res) => {

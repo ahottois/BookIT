@@ -473,30 +473,59 @@
     const freeBtn = localAvailable ? h('button', { class: 'btn-main ai-btn', style: 'color:var(--ink)', onclick: () => runAI('local') }, '🏠 Relecture gratuite (IA de la maison)') : null;
     const paidBtn = aiAvailable ? h('button', { class: localAvailable ? 'btn-ghost' : 'btn-main ai-btn', style: localAvailable ? '' : 'color:var(--ink)', onclick: () => runAI('gemini') }, localAvailable ? '☁️ Relecture Gemini (moins d\'un centime)' : '✨ Faire relire le texte par l\'IA') : null;
     const aiBtn = h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, freeBtn, paidBtn);
-    async function runAI(provider) {
+    // Avant / après, mot à mot : ce qui est retiré est barré, ce qui est ajouté est surligné.
+    function wordDiff(a, b) {
+      const A = a.split(/(\s+)/), B = b.split(/(\s+)/);
+      const L = Array.from({ length: A.length + 1 }, () => new Array(B.length + 1).fill(0));
+      for (let i = A.length - 1; i >= 0; i--) for (let j = B.length - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+      const before = [], after = []; let i = 0, j = 0;
+      while (i < A.length || j < B.length) {
+        if (i < A.length && j < B.length && A[i] === B[j]) { before.push(A[i]); after.push(B[j]); i++; j++; }
+        else if (j < B.length && (i >= A.length || L[i][j + 1] >= L[i + 1][j])) { after.push(/\S/.test(B[j]) ? h('ins', {}, B[j]) : B[j]); j++; }
+        else { before.push(/\S/.test(A[i]) ? h('del', {}, A[i]) : A[i]); i++; }
+      }
+      return [before, after];
+    }
+    function reviewCard(p) {
+      const card = h('div', { class: 'card', style: 'padding:18px' },
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('h3', { style: 'margin:0' }, `Page ${p.page}`), pageLink(p.page)),
+        p.notes.length ? h('ul', { style: 'margin:8px 0' }, p.notes.map((n) => h('li', {}, n))) : null);
+      const proposal = p.suggestion || p.corrected;
+      if (!proposal) return card;
+      const [before, after] = wordDiff(p.original, proposal);
+      const state = h('div', { class: 'hint', style: 'min-height:1.3em' });
+      const keep = h('button', { class: 'btn-main btn-small', onclick: async () => {
+        await api(`/pages/${p.pageId}`, { method: 'PATCH', body: { text: proposal } });
+        keep.style.display = 'none'; refuse.style.display = 'none'; undo.style.display = '';
+        state.textContent = '✅ Proposition gardée.'; card.classList.add('kept'); toast('Texte mis à jour ✍️');
+      } }, '✅ Garder la proposition');
+      const refuse = h('button', { class: 'btn-ghost btn-small', onclick: () => {
+        keep.style.display = 'none'; refuse.style.display = 'none'; undo.style.display = 'none';
+        state.textContent = 'Votre texte reste tel quel.'; card.classList.add('refused');
+      } }, '✖ Garder mon texte');
+      const undo = h('button', { class: 'btn-ghost btn-small', style: 'display:none', onclick: async () => {
+        await api(`/pages/${p.pageId}`, { method: 'PATCH', body: { text: p.original } });
+        undo.style.display = 'none'; keep.style.display = ''; refuse.style.display = '';
+        state.textContent = '↩️ Votre texte d\'avant est revenu.'; card.classList.remove('kept');
+      } }, '↩️ Revenir à mon texte');
+      card.append(
+        h('div', { class: 'diff' },
+          h('div', {}, h('b', {}, 'Avant (votre texte)'), h('p', {}, ...before)),
+          h('div', {}, h('b', {}, p.suggestion ? 'Après (proposition)' : 'Après (fautes corrigées)'), h('p', {}, ...after))),
+        h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:10px' }, keep, refuse, undo), state);
+      return card;
+    }
+    async function runAI(provider, force = false) {
       [freeBtn, paidBtn].forEach((b) => b && (b.disabled = true));
       aiBox.replaceChildren(h('p', { class: 'muted' }, provider === 'local' ? '⏳ L\'IA de la maison relit votre livre… (cela peut prendre une minute)' : '⏳ L\'IA relit votre livre… (quelques secondes)'));
       try {
-        const r = await api(`/books/${id}/review`, { method: 'POST', body: { provider } });
+        const r = await api(`/books/${id}/review`, { method: 'POST', body: { provider, force } });
         aiBox.replaceChildren(...[
           r.cached ? h('p', { class: 'hint' }, 'Le texte n\'a pas changé depuis la dernière relecture : voici le même résultat, sans nouveau coût.') : null,
           r.general.length ? h('div', { class: 'helpbox' }, h('h3', {}, '📖 Sur l\'histoire'), h('ul', {}, r.general.map((g) => h('li', {}, g)))) : null,
           !r.pages.length ? h('p', {}, '🎉 Aucune faute trouvée, bravo !') : null,
-          ...r.pages.map((p) => {
-            const card = h('div', { class: 'card', style: 'padding:18px' },
-              h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('h3', { style: 'margin:0' }, `Page ${p.page}`), pageLink(p.page)),
-              p.notes.length ? h('ul', { style: 'margin:8px 0' }, p.notes.map((n) => h('li', {}, n))) : null);
-            if (p.corrected) {
-              const apply = h('button', { class: 'btn-main btn-small', onclick: async () => {
-                await api(`/pages/${p.pageId}`, { method: 'PATCH', body: { text: p.corrected } });
-                apply.disabled = true; apply.textContent = '✓ Correction appliquée'; toast('Correction appliquée ✍️');
-              } }, '✍️ Appliquer la correction');
-              card.append(
-                h('div', { class: 'diff' }, h('div', {}, h('b', {}, 'Votre texte'), h('p', {}, p.original)), h('div', {}, h('b', {}, 'Corrigé'), h('p', {}, p.corrected))),
-                apply);
-            }
-            return card;
-          })].filter(Boolean));
+          ...r.pages.map((p) => reviewCard(p))].filter(Boolean),
+          h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn-ghost btn-small', onclick: () => runAI(provider, true) }, provider === 'local' ? '🔄 Nouvelle relecture (gratuite)' : '🔄 Nouvelle relecture (moins d\'un centime)')));
       } catch (e) { aiBox.replaceChildren(h('p', { style: 'color:#a33' }, '😕 ' + e.message)); }
       finally { [freeBtn, paidBtn].forEach((b) => b && (b.disabled = false)); }
     }

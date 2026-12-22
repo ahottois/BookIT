@@ -53,16 +53,17 @@ function buildReviewPrompt(book, pages) {
     `Âge visé : ${book.age || 'non précisé'}. Héros : ${book.heroName || 'non précisé'}.`,
     'Pour chaque page qui en a besoin :',
     '- "corrected" : le texte avec UNIQUEMENT les fautes d\'orthographe, de grammaire, de conjugaison et de ponctuation corrigées. Garde ses mots, son style et sa longueur. Ne mets "corrected" que s\'il y a au moins une faute.',
-    '- "notes" : au plus 2 conseils courts (phrase trop longue pour l\'âge, mot difficile, répétition, incohérence avec les autres pages).',
+    '- "notes" : au plus 2 conseils courts et utiles (phrase trop longue pour l\'âge, mot difficile, répétition, incohérence avec les autres pages). Pas de conseil inutile.',
+    '- "suggestion" : si tu donnes un conseil, le texte de la page réécrit en appliquant ce conseil, avec le moins de changements possible. Garde les mots, les idées et le ton de l\'autrice ; n\'invente rien de nouveau. Si le conseil ne change pas le texte, ne mets pas de "suggestion".',
     'N\'inclus pas les pages qui sont déjà bien.',
     '"general" : au plus 3 remarques courtes sur l\'histoire dans son ensemble (cohérence, rythme, fin), dont au moins une chose positive.',
-    'Réponds uniquement en JSON : {"pages":[{"page":1,"corrected":"...","notes":["..."]}],"general":["..."]}',
+    'Réponds uniquement en JSON : {"pages":[{"page":1,"corrected":"...","suggestion":"...","notes":["..."]}],"general":["..."]}',
     '',
     ...pages.map((p, i) => `Page ${i + 1} : ${p.text.trim() || '(vide)'}`),
   ].join('\n');
 }
 
-async function aiReview(bookId, provider) {
+async function aiReview(bookId, provider, force = false) {
   const key = ai.cfg.apiKey;
   const local = provider === 'local' || (!provider && !key);
   if (!local && !key) throw Object.assign(new Error('La relecture par l\'IA demande une clé Gemini (⚙️ Réglages).'), { status: 400 });
@@ -76,7 +77,7 @@ async function aiReview(bookId, provider) {
   const hash = crypto.createHash('sha256').update(modelId + '\n' + prompt).digest('hex').slice(0, 32);
   const cacheKey = local ? `review-local:${bookId}` : `review:${bookId}`;
   const cached = getSetting(cacheKey);
-  if (cached) {
+  if (cached && !force) {
     try { const c = JSON.parse(cached); if (c.hash === hash) return { ...c.result, cached: true }; } catch { /* on refait */ }
   }
   let text;
@@ -115,8 +116,9 @@ function finishReview(bookId, pages, text, cacheKey, hash) {
       if (!orig) return null;
       const corrected = typeof p.corrected === 'string' && p.corrected.trim() && p.corrected.trim() !== orig.text.trim() ? p.corrected.trim().slice(0, 2000) : null;
       const notes = (Array.isArray(p.notes) ? p.notes : []).filter((x) => typeof x === 'string').slice(0, 2).map((x) => x.slice(0, 300));
-      if (!corrected && !notes.length) return null;
-      return { page: n, pageId: orig.id, original: orig.text, corrected, notes };
+      const suggestion = typeof p.suggestion === 'string' && p.suggestion.trim() && p.suggestion.trim() !== orig.text.trim() && p.suggestion.trim() !== corrected ? p.suggestion.trim().slice(0, 2000) : null;
+      if (!corrected && !suggestion && !notes.length) return null;
+      return { page: n, pageId: orig.id, original: orig.text, corrected, suggestion, notes };
     }).filter(Boolean),
     general: (Array.isArray(parsed.general) ? parsed.general : []).filter((x) => typeof x === 'string').slice(0, 3).map((x) => x.slice(0, 400)),
   };

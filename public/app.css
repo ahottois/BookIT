@@ -228,3 +228,8 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .karaoke-dot { min-height: 36px; min-width: 40px; padding: 4px 8px; font-size: .9rem; border-radius: 99px; background: rgba(0,0,0,.06); }
 .karaoke-dot.ok { background: #d8efdc; }
 .karaoke-dot.on { outline: 3px solid var(--accent); }
+
+.diff del { background: #fbe0dc; color: #8a3b2f; text-decoration: line-through; border-radius: 4px; padding: 0 2px; }
+.diff ins { background: #d9f0dc; color: #24572e; text-decoration: none; font-weight: 700; border-radius: 4px; padding: 0 2px; }
+.card.kept { outline: 3px solid #bfe3c5; }
+.card.refused { opacity: .7; }

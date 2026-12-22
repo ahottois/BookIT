@@ -53,6 +53,8 @@ function contextLines({ kind, heroName, heroDesc, age, note }) {
   if (kind === 'hero' && (heroName || heroDesc)) {
     lines.push(`The image shows the hero of the book${heroName ? `, named ${heroName}` : ''}.`);
     if (heroDesc) lines.push(`Description of the hero by the author (in French): "${heroDesc.slice(0, 500)}".`);
+  } else if (kind === 'asset' && note) {
+    lines.push(`The image shows (in French): "${note.slice(0, 300)}". Draw it alone, on a plain white background.`);
   } else if (note) {
     lines.push(`What happens on this page (in French): "${note.slice(0, 400)}".`);
   }
@@ -63,7 +65,18 @@ const COMMON = [
   'Absolutely no text, letters, signature or watermark in the image.',
 ];
 
-function buildPrompt({ mode = 'embellish', style, instruction, ...ctx }) {
+// Modèles fournis à l'IA : le héros et les personnages choisis, pour qu'ils restent identiques d'une image à l'autre.
+function refLines(refs, mode) {
+  if (!refs || !refs.length) return [];
+  const lines = refs.map((r, i) => `Reference image ${i + 1} shows ${r.label}${r.name ? ` named "${r.name}"` : ''}${r.desc ? ` (author's description in French: "${r.desc.slice(0, 200)}")` : ''}.`);
+  lines.push('Whenever one of these appears in the result, draw it EXACTLY as in its reference image: same species or kind, same face, body shape, colors, clothes and accessories. Do not replace it with another animal or character.');
+  const heroIdx = refs.findIndex((r) => r.label === 'the hero of the book');
+  if (heroIdx >= 0) lines.push(`In the author's text, "il", "elle" or the hero's name refers to the hero shown in reference image ${heroIdx + 1}.`);
+  if (mode !== 'create') lines.push(`The last image (number ${refs.length + 1}) is the current drawing to work on.`);
+  return lines;
+}
+
+function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
   const styleLine = style === 'garder' ? '' : `Style: ${STYLES[style] || STYLES.aquarelle}.`;
   let lines;
   if (mode === 'create') {
@@ -89,7 +102,7 @@ function buildPrompt({ mode = 'embellish', style, instruction, ...ctx }) {
     ];
     if (instruction) lines.push(`Extra wish from the author (in French): "${instruction}".`);
   }
-  return [...lines, ...COMMON, ...contextLines(ctx)].filter(Boolean).join(' ');
+  return [...refLines(refs, mode), ...lines, ...COMMON, ...contextLines(ctx)].filter(Boolean).join(' ');
 }
 
 async function callLocal(path, body) {
@@ -111,9 +124,10 @@ async function callLocal(path, body) {
   return { mime: 'image/png', data: data.images[0].replace(/^data:image\/\w+;base64,/, '') };
 }
 
-async function embellishLocal({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc }) {
+async function embellishLocal({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs }) {
   const prompt = [
     instruction || '',
+    ...(refs || []).map((r) => [r.name, r.desc].filter(Boolean).join(': ')),
     'children\'s picture book illustration, professional, polished, clean outlines, white background',
     style === 'garder' ? '' : (LOCAL_STYLE_WORDS[style] || LOCAL_STYLE_WORDS.aquarelle),
     kind === 'hero' && heroDesc ? `character: ${heroDesc}` : '',
@@ -137,7 +151,7 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   used++;
   const url = `${BASE}/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`;
   const body = {
-    contents: [{ parts: [{ text: buildPrompt(ctx) }, ...(pngBase64 && ctx.mode !== 'create' ? [{ inline_data: { mime_type: 'image/png', data: pngBase64 } }] : [])] }],
+    contents: [{ parts: [{ text: buildPrompt(ctx) }, ...(ctx.refs || []).map((r) => ({ inline_data: { mime_type: 'image/png', data: r.data } })), ...(pngBase64 && ctx.mode !== 'create' ? [{ inline_data: { mime_type: 'image/png', data: pngBase64 } }] : [])] }],
     generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
   };
   const res = await fetch(url, {

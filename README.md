@@ -5,6 +5,7 @@ Il s'installe sur votre propre serveur et ne sert que dans le réseau de la mais
 
 - Un parcours guidé en 6 étapes : l'idée, le héros, l'histoire, les pages, écrire et dessiner, le livre.
 - Un atelier de dessin qui marche au doigt (écran tactile) comme à la souris : crayon, feutre, pinceau, remplissage, formes, gomme, annuler.
+- Une bibliothèque de personnages, décors et objets, à poser sur n'importe quelle page.
 - Un PDF A4 paysage prêt à imprimer à la maison.
 - Une sauvegarde automatique chaque nuit à 3 h (les 14 dernières sont gardées).
 
@@ -87,6 +88,8 @@ sudo docker compose up -d
 Dans l'atelier de dessin, le bouton « ✨ L'IA m'aide » sait faire trois choses : embellir le dessin, le modifier avec des mots
 (« ajoute-lui une écharpe rouge ») ou créer une image à partir d'une description. À l'étape du héros,
 le bouton « ✨ Créer mon héros avec l'IA » part directement de la description du héros.
+Sur les pages, le dessin du héros (et des personnages choisis) est envoyé à l'IA comme modèle, pour qu'elle les
+dessine à l'identique. Cela marche avec Gemini ; l'IA gratuite de la maison ne sait utiliser que leur nom et leur description.
 Le dessin d'origine n'est jamais remplacé sans accord, et « Annuler » le ramène.
 Deux IA peuvent être branchées, et votre maman choisit à chaque fois laquelle utiliser.
 

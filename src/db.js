@@ -179,13 +179,27 @@ function insertPageAfter(bookId, afterIdx) {
 
 function deletePage(pageId) {
   const p = getPage(pageId);
-  if (!p || p.kind !== 'page') return null;
+  if (!p || (p.kind !== 'page' && p.kind !== 'asset')) return null;
+  if (p.kind === 'asset') { db.prepare('DELETE FROM pages WHERE id = ?').run(pageId); removeDrawingFiles(pageId); touchBook(p.bookId); return listPages(p.bookId); }
   db.prepare('DELETE FROM pages WHERE id = ?').run(pageId);
   removeDrawingFiles(pageId);
   const rest = db.prepare("SELECT id FROM pages WHERE book_id = ? AND kind = 'page' ORDER BY idx").all(p.bookId);
   rest.forEach((r, i) => db.prepare('UPDATE pages SET idx = ? WHERE id = ?').run(i, r.id));
   updateBook(p.bookId, { pageCount: rest.length });
   return listPages(p.bookId);
+}
+
+// Bibliothèque du livre : autres personnages, décors et objets réutilisables (kind = 'asset').
+// Le nom est rangé dans « text », la description dans « image_desc », le type dans « part ».
+const ASSET_TYPES = ['personnage', 'decor', 'objet'];
+function createAsset(bookId, type, name) {
+  const t = ASSET_TYPES.includes(type) ? type : 'personnage';
+  const idx = db.prepare("SELECT COUNT(*) AS n FROM pages WHERE book_id = ? AND kind = 'asset'").get(bookId).n;
+  const id = newId();
+  db.prepare("INSERT INTO pages (id, book_id, kind, idx, part, text, updated_at) VALUES (?, ?, 'asset', ?, ?, ?, ?)")
+    .run(id, bookId, idx, t, String(name || '').slice(0, 80), now());
+  touchBook(bookId);
+  return getPage(id);
 }
 
 // Dessins : deux calques PNG par page (traits et couleurs).
@@ -249,5 +263,5 @@ function progress(bookId) {
 module.exports = {
   db, DB_PATH, DATA_DIR, IMAGE_DIR, listBooks, getBook, createBook, updateBook, deleteBook,
   listPages, getPage, updatePage, setPageCount, reorderPages, insertPageAfter, deletePage,
-  saveDrawing, drawingPath, progress, getSetting, setSetting,
+  saveDrawing, drawingPath, progress, getSetting, setSetting, createAsset,
 };

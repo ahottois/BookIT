@@ -65,8 +65,22 @@ api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
   const m = mode === 'create' ? [null, null] : /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(image || '');
   if (!m) return res.status(400).json({ error: 'Image invalide.' });
   const book = store.getBook(page.bookId);
+  // Modèles (héros, personnages) : 4 au maximum, du même livre.
+  const LABELS = { hero: 'the hero of the book', personnage: 'a character of the book', decor: 'a setting (place) of the book', objet: 'an object of the book' };
+  const refs = [];
+  for (const r of (Array.isArray(req.body.refs) ? req.body.refs : []).slice(0, 4)) {
+    const rp = r && store.getPage(r.pageId);
+    const rm = rp && rp.bookId === page.bookId && rp.id !== page.id && /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(r.image || '');
+    if (!rm) continue;
+    const isHero = rp.kind === 'hero';
+    refs.push({
+      data: rm[1], label: LABELS[isHero ? 'hero' : rp.part] || LABELS.personnage,
+      name: isHero ? book.heroName : rp.text, desc: isHero ? book.heroDesc : rp.imageDesc,
+    });
+  }
   try {
     const out = await ai.embellish({
+      refs,
       pngBase64: m[1], mode, instruction, style, provider, kind: page.kind, heroName: book.heroName, heroDesc: book.heroDesc, age: book.age,
       note: [page.text, page.imageDesc].filter(Boolean).join(' '),
     });
@@ -145,6 +159,10 @@ api.post('/books/:id/reorder', (req, res) => {
   const pages = store.reorderPages(req.params.id, Array.isArray(req.body.ids) ? req.body.ids : []);
   if (!pages) return res.status(400).json({ error: 'Ordre invalide.' });
   res.json(pages);
+});
+api.post('/books/:id/assets', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  res.json(store.createAsset(req.params.id, req.body.type, req.body.name));
 });
 api.post('/books/:id/pages', (req, res) => {
   if (!bookOr404(req, res)) return;

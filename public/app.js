@@ -142,7 +142,19 @@
     }, h('span', { class: 'n' }, s.n < (book.step || 1) && s.n !== current ? '✓' : String(s.n)), s.label)));
   }
 
-  async function loadBook(id) { return api(`/books/${id}`); }
+  // Personnages et décors du livre, pour l'atelier (le héros en premier).
+  let CHARS = [];
+  async function loadBook(id) {
+    const data = await api(`/books/${id}`);
+    const hero = data.pages.find((p) => p.kind === 'hero');
+    CHARS = [
+      ...(hero ? [{ id: hero.id, name: data.book.heroName || 'Mon héros', kind: 'hero', hasDrawing: hero.hasDrawing, t: hero.updatedAt }] : []),
+      ...data.pages.filter((p) => p.kind === 'asset').sort((a, b) => a.idx - b.idx)
+        .map((p) => ({ id: p.id, name: p.text || ASSET_LABEL[p.part] || 'Sans nom', kind: 'asset', type: p.part, hasDrawing: p.hasDrawing, t: p.updatedAt })),
+    ];
+    return data;
+  }
+  const ASSET_LABEL = { personnage: 'Personnage', decor: 'Décor', objet: 'Objet' };
 
   // Champ relié au livre, enregistré tout seul.
   function bookField(book, key, opts = {}) {
@@ -239,7 +251,42 @@
             cfg.ai ? h('button', { class: 'ai-btn', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id), hero.hasDrawing ? 'edit' : 'create', { heroDesc: book.heroDesc }) }, hero.hasDrawing ? '✨ Modifier avec l\'IA' : '✨ Créer mon héros avec l\'IA') : null),
           aiHint)),
       example('Exemple :', 'Pico est un petit hérisson qui adore compter les étoiles. Mais il a peur de tout ce qui est nouveau.'),
+      assetLibrary(book, pages, cfg, () => viewStep2(id)),
       navRow(book, 2));
+  }
+
+  // Bibliothèque : autres personnages, décors et objets, réutilisables dans toutes les pages.
+  function assetLibrary(book, pages, cfg, refresh) {
+    const assets = pages.filter((p) => p.kind === 'asset').sort((a, b) => a.idx - b.idx);
+    const add = async (type) => {
+      const name = prompt(type === 'decor' ? 'Comment s\'appelle ce décor ? (par exemple : la forêt, la maison de Pico)' : type === 'objet' ? 'Quel est cet objet ? (par exemple : l\'écharpe rouge)' : 'Comment s\'appelle ce personnage ?');
+      if (name === null) return;
+      await api(`/books/${book.id}/assets`, { method: 'POST', body: { type, name: name.trim() || ASSET_LABEL[type] } });
+      refresh();
+    };
+    const card = (a) => {
+      const name = h('input', { type: 'text', value: a.text, placeholder: 'Nom' });
+      name.addEventListener('input', () => saver.set(`asset-name-${a.id}`, () => api(`/pages/${a.id}`, { method: 'PATCH', body: { text: name.value } })));
+      const desc = h('input', { type: 'text', value: a.imageDesc, placeholder: 'À quoi ressemble-t-il ?' });
+      desc.addEventListener('input', () => saver.set(`asset-desc-${a.id}`, () => api(`/pages/${a.id}`, { method: 'PATCH', body: { imageDesc: desc.value } })));
+      const title = () => `${ASSET_LABEL[a.part] || 'Personnage'} : ${name.value || 'sans nom'}`;
+      return h('div', { class: 'asset-card' },
+        h('div', { class: 'muted', style: 'font-size:.85rem' }, { personnage: '🧸 ', decor: '🏡 ', objet: '🎁 ' }[a.part] || '', ASSET_LABEL[a.part] || 'Personnage'),
+        thumb(a, 'Pas encore de dessin'), name, desc,
+        h('div', { class: 'row' },
+          h('button', { onclick: () => openDraw(a, title(), desc.value, null, refresh) }, '🎨 Dessiner'),
+          h('button', { onclick: () => openDraw(a, title(), desc.value, null, refresh, 'import') }, '📷 Importer'),
+          cfg.ai ? h('button', { class: 'ai-btn', onclick: () => openDraw(a, title(), desc.value, null, refresh, a.hasDrawing ? 'edit' : 'create', { isHero: true, heroDesc: desc.value || name.value }) }, '✨ IA') : null,
+          h('button', { title: 'Supprimer', onclick: async () => { if (!confirm(`Supprimer « ${name.value || 'ce dessin'} » ?`)) return; await api(`/pages/${a.id}`, { method: 'DELETE' }); refresh(); } }, '🗑')));
+    };
+    return h('div', { style: 'margin-top:26px;border-top:2px dashed var(--line);padding-top:18px' },
+      h('h2', {}, 'Mes autres personnages et décors'),
+      h('p', { class: 'muted' }, 'Les amis du héros, sa maison, la forêt… Dessinez-les une fois, puis posez-les sur n\'importe quelle page. L\'IA les gardera aussi identiques d\'une image à l\'autre.'),
+      h('div', { class: 'chips' },
+        h('button', { class: 'chip', onclick: () => add('personnage') }, '＋ 🧸 Un personnage'),
+        h('button', { class: 'chip', onclick: () => add('decor') }, '＋ 🏡 Un décor'),
+        h('button', { class: 'chip', onclick: () => add('objet') }, '＋ 🎁 Un objet')),
+      assets.length ? h('div', { class: 'asset-grid' }, assets.map(card)) : null);
   }
 
   // Étape 3 : l'histoire en 3 temps
@@ -435,7 +482,7 @@
     window.DrawStudio.open({
       pageId: page.id, title, note, heroPageId, onClose: after,
       startImport: start === 'import', startAI: start && start !== 'import' ? start : null,
-      isHero: page.kind === 'hero', ...(extra || {}),
+      isHero: page.kind === 'hero', characters: CHARS, ...(extra || {}),
     });
   }
 

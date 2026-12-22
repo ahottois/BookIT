@@ -204,6 +204,8 @@
   // ======================================================================
   function open(opts) {
     const { pageId, title, note, heroPageId, onClose, onSaved, startImport, startAI, isHero, heroDesc } = opts;
+    // Personnages et décors du livre (le héros en premier), sauf la page en cours.
+    const characters = (opts.characters || []).filter((c) => c.id !== pageId && c.hasDrawing);
     const state = {
       tool: 'crayon', color: PALETTE[0], size: 1, layer: 'lines', shape: 'etoile',
       undo: [], redo: [], dirty: new Set(), saving: false, closed: false,
@@ -252,11 +254,14 @@
           h('input', { type: 'checkbox', onchange: (e) => cv.colors.classList.toggle('dim', e.target.checked) }), 'Pâlir les couleurs')),
       shapesBox);
     if (note) side.append(h('div', {}, h('h4', {}, 'Sur cette page'), h('div', { class: 'page-note' }, note)));
-    if (heroPageId && heroPageId !== pageId) {
-      const heroThumb = h('div', { class: 'thumb' },
-        h('img', { src: `/api/pages/${heroPageId}/drawing/colors?t=${Date.now()}`, alt: '', onerror: (e) => e.target.remove() }),
-        h('img', { src: `/api/pages/${heroPageId}/drawing/lines?t=${Date.now()}`, alt: '', onerror: (e) => e.target.remove() }));
-      side.append(h('div', {}, h('h4', {}, 'Mon héros'), heroThumb));
+    if (characters.length) {
+      side.append(h('div', {}, h('h4', {}, 'Mes personnages et décors'),
+        h('p', { class: 'muted', style: 'margin:0 0 6px' }, 'Touchez-en un pour le poser sur la page.'),
+        h('div', { class: 'char-list' }, characters.map((c) => h('button', { class: 'char-btn', onclick: () => startPlacing(c) },
+          h('div', { class: 'thumb' },
+            h('img', { src: `/api/pages/${c.id}/drawing/colors?t=${c.t || ''}`, alt: '', onerror: (e) => e.target.remove() }),
+            h('img', { src: `/api/pages/${c.id}/drawing/lines?t=${c.t || ''}`, alt: '', onerror: (e) => e.target.remove() })),
+          h('span', {}, c.name))))));
     }
 
     // Couleurs et tailles
@@ -361,6 +366,80 @@
       } finally { state.saving = false; }
     }
 
+    // ----- Personnages réutilisables -----
+    async function compositeOf(id, maxW) {
+      const c = mk(); const x = c.getContext('2d', { willReadFrequently: true });
+      x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+      for (const layer of ['colors', 'lines']) {
+        const img = await loadImage(`/api/pages/${id}/drawing/${layer}?t=${Date.now()}`);
+        if (img) x.drawImage(img, 0, 0, W, H);
+      }
+      if (!maxW || maxW >= W) return c;
+      const r = document.createElement('canvas'); r.width = maxW; r.height = Math.round((H * maxW) / W);
+      r.getContext('2d').drawImage(c, 0, 0, r.width, r.height);
+      return r;
+    }
+    // Retire le fond clair autour du personnage (remplissage depuis les bords) puis recadre.
+    function cutOut(c) {
+      const x = c.getContext('2d', { willReadFrequently: true });
+      const img = x.getImageData(0, 0, c.width, c.height); const d = img.data; const w = c.width, hh = c.height;
+      const light = (p) => { const i = p * 4; return d[i] > 225 && d[i + 1] > 220 && d[i + 2] > 210 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 40; };
+      const seen = new Uint8Array(w * hh); const stack = [];
+      for (let xx = 0; xx < w; xx++) { stack.push(xx, (hh - 1) * w + xx); }
+      for (let y = 0; y < hh; y++) { stack.push(y * w, y * w + w - 1); }
+      while (stack.length) {
+        const p = stack.pop();
+        if (seen[p] || !light(p)) continue;
+        seen[p] = 1; d[p * 4 + 3] = 0;
+        const xx = p % w;
+        if (xx > 0) stack.push(p - 1); if (xx < w - 1) stack.push(p + 1);
+        if (p >= w) stack.push(p - w); if (p < w * (hh - 1)) stack.push(p + w);
+      }
+      let x0 = w, y0 = hh, x1 = -1, y1 = -1;
+      for (let p = 0; p < w * hh; p++) if (d[p * 4 + 3] > 0) { const xx = p % w, y = (p - xx) / w; if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 < 0) return null;
+      x.putImageData(img, 0, 0);
+      const out = document.createElement('canvas'); out.width = x1 - x0 + 1; out.height = y1 - y0 + 1;
+      out.getContext('2d').drawImage(c, x0, y0, out.width, out.height, 0, 0, out.width, out.height);
+      return out;
+    }
+    let placing = null;
+    const placeBar = h('div', { class: 'place-bar', style: 'display:none' },
+      h('button', { onclick: () => scalePlace(1 / 1.15) }, '➖ Plus petit'),
+      h('button', { onclick: () => scalePlace(1.15) }, '➕ Plus grand'),
+      h('button', { onclick: () => { if (placing) { placing.flip = !placing.flip; drawPlacing(); } } }, '↔️ Retourner'),
+      h('button', { class: 'btn-main', onclick: commitPlace }, '✔️ Poser ici'),
+      h('button', { class: 'btn-ghost', onclick: cancelPlace }, 'Annuler'));
+    stage.append(placeBar);
+    async function startPlacing(c) {
+      flash(`Préparation de ${c.name}…`);
+      const cut = cutOut(await compositeOf(c.id));
+      if (!cut) { alertBox('Ce dessin est vide.'); return; }
+      const s = Math.min((H * 0.6) / cut.height, (W * 0.5) / cut.width);
+      placing = { img: cut, x: W / 2, y: H / 2, s, flip: false, drag: null };
+      placeBar.style.display = '';
+      flash('Faites glisser pour placer, puis « Poser ici ».');
+      drawPlacing();
+    }
+    function drawPlacing() {
+      const o = ctx.overlay; o.clearRect(0, 0, W, H);
+      if (!placing) return;
+      const { img, x, y, s, flip } = placing; const w = img.width * s, hh = img.height * s;
+      o.save(); o.translate(x, y); if (flip) o.scale(-1, 1);
+      o.drawImage(img, -w / 2, -hh / 2, w, hh); o.restore();
+      o.save(); o.setLineDash([12, 10]); o.strokeStyle = '#e07a5f'; o.lineWidth = 3; o.strokeRect(x - w / 2, y - hh / 2, w, hh); o.restore();
+    }
+    function scalePlace(f) { if (!placing) return; placing.s = Math.max(0.05, Math.min(5, placing.s * f)); drawPlacing(); }
+    async function commitPlace() {
+      if (!placing) return;
+      await pushUndo(snapshot('colors'));
+      const { img, x, y, s, flip } = placing; const w = img.width * s, hh = img.height * s;
+      const c = ctx.colors; c.save(); c.translate(x, y); if (flip) c.scale(-1, 1); c.drawImage(img, -w / 2, -hh / 2, w, hh); c.restore();
+      cancelPlace(); markDirty('colors');
+      flash('Posé ! Vous pouvez dessiner autour, ou en poser un autre.');
+    }
+    function cancelPlace() { placing = null; placeBar.style.display = 'none'; ctx.overlay.clearRect(0, 0, W, H); }
+
     // ----- Dessin au doigt ou à la souris -----
     const toCanvas = (e) => {
       const r = cv.overlay.getBoundingClientRect();
@@ -395,6 +474,7 @@
       e.preventDefault();
       cv.overlay.setPointerCapture(e.pointerId);
       const p = toCanvas(e);
+      if (placing) { placing.drag = { id: e.pointerId, dx: placing.x - p.x, dy: placing.y - p.y }; return; }
       const tool = state.tool;
       const layer = tool === 'gomme' ? state.layer : (TOOLS[tool].layer || state.layer);
       if (tool === 'pot') {
@@ -413,6 +493,10 @@
       }
     }
     function move(e) {
+      if (placing && placing.drag && placing.drag.id === e.pointerId) {
+        const p = toCanvas(e); placing.x = p.x + placing.drag.dx; placing.y = p.y + placing.drag.dy;
+        requestAnimationFrame(drawPlacing); return;
+      }
       if (!stroke || e.pointerId !== stroke.id) return;
       e.preventDefault();
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
@@ -451,6 +535,7 @@
       o.restore();
     }
     function up(e) {
+      if (placing && placing.drag && placing.drag.id === e.pointerId) { placing.drag = null; return; }
       if (!stroke || e.pointerId !== stroke.id) return;
       const s = stroke; stroke = null;
       ctx.overlay.clearRect(0, 0, W, H);
@@ -636,6 +721,12 @@
       let provider = aiProviders[0];
       const PROVIDERS = { local: ['🏠 Gratuit', 'IA de la maison, plus lente'], gemini: ['☁️ Payant', 'Google Gemini, environ 5 centimes, meilleur résultat'] };
       const provBtns = aiProviders.map((k) => h('button', { class: `chip${k === provider ? ' on' : ''}`, onclick: () => { provider = k; provBtns.forEach((b, i) => b.classList.toggle('on', aiProviders[i] === k)); } }, h('b', {}, PROVIDERS[k][0]), ' · ', PROVIDERS[k][1]));
+      // Qui doit apparaître ? Le héros est choisi d'office sur les pages du livre.
+      const chosen = new Set(isHero ? [] : characters.filter((c) => c.kind === 'hero').map((c) => c.id));
+      const refBtns = characters.map((c) => h('button', { class: `chip${chosen.has(c.id) ? ' on' : ''}`, onclick: (e) => {
+        if (chosen.has(c.id)) chosen.delete(c.id); else if (chosen.size < 4) chosen.add(c.id);
+        e.currentTarget.classList.toggle('on', chosen.has(c.id));
+      } }, c.kind === 'hero' ? '⭐ ' : '', c.name));
       const original = flatten();
       original.className = 'modal-preview';
       const originalBox = h('div', {}, h('b', {}, 'Votre dessin'), original);
@@ -644,6 +735,7 @@
       const styleBtns = STYLE_CHOICES.map(([k, label]) => h('button', { class: `chip${k === style ? ' on' : ''}`, onclick: () => { style = k; styleBtns.forEach((b, i) => b.classList.toggle('on', STYLE_CHOICES[i][0] === k)); } }, label));
       const prompt = h('textarea', { rows: 2, placeholder: '', style: 'font-size:1.05rem' });
       if (mode === 'create' && isHero && heroDesc) prompt.value = heroDesc;
+      else if (mode === 'create' && !isHero && note) prompt.value = note;
       const ideas = h('div', { class: 'chips' });
       const askLabel = h('b', {});
       const askBox = h('div', {}, askLabel, prompt, ideas);
@@ -671,6 +763,7 @@
         h('p', { class: 'muted' }, 'Votre dessin reste sauvegardé : rien n\'est remplacé sans votre accord.'),
         h('div', { class: 'chips' }, modeBtns),
         askBox,
+        characters.length ? h('div', {}, h('b', {}, 'Qui doit apparaître ? '), h('span', { class: 'muted' }, 'L\'IA les dessinera exactement comme vos modèles.'), h('div', { class: 'chips' }, refBtns)) : null,
         aiProviders.length > 1 ? h('div', {}, h('b', {}, 'Quelle IA ?'), h('div', { class: 'chips' }, provBtns)) : null,
         h('b', {}, 'Quel style ?'), h('div', { class: 'chips' }, styleBtns),
         h('div', { class: 'modal-choices' }, originalBox, h('div', {}, h('b', {}, 'Proposition de l\'IA'), result)),
@@ -685,6 +778,8 @@
         try {
           const body = { pageId, style, provider, mode, instruction: prompt.value.trim() };
           if (MODES[mode].needsImage) body.image = original.toDataURL('image/png');
+          body.refs = [];
+          for (const id of chosen) body.refs.push({ pageId: id, image: (await compositeOf(id, 800)).toDataURL('image/png') });
           const res = await fetch('/api/ai/embellish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || 'Erreur');

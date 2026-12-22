@@ -76,6 +76,19 @@ ADRESSE="http://${LAN_IP}:${PORT}"
 HPORT=$(grep '^BOOKIT_HTTPS_PORT=' .env | cut -d= -f2); HPORT=${HPORT:-8443}
 ADRESSE_S="https://${LAN_IP}:${HPORT}"
 
+# Si Ollama tourne déjà dans Docker sur ce serveur, on relie BookIt à son réseau (sans rien ouvrir de plus).
+for C in $(docker ps --format '{{.Names}}' | grep -i '^ollama' || true); do
+  for NET in $(docker inspect "$C" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'); do
+    [ "$NET" = "host" ] && continue
+    docker network connect "$NET" bookit 2>/dev/null || true
+    if [ "$NET" = "bridge" ]; then
+      echo "BookIt est relié à Ollama ($C). Adresse à mettre dans ⚙️ Réglages : http://$(docker inspect "$C" -f '{{.NetworkSettings.Networks.bridge.IPAddress}}'):11434"
+    else
+      echo "BookIt est relié à Ollama. Adresse à mettre dans ⚙️ Réglages : http://$C:11434"
+    fi
+  done
+done
+
 info "5. Vérification"
 OK=0
 for _ in $(seq 1 30); do

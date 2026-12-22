@@ -215,7 +215,7 @@
       ctx.save(); ctx.globalAlpha = alpha;
       ctx.fillStyle = '#fbf6ee'; ctx.fillRect(0, 0, W, H);
       if (s.kind === 'cover') {
-        if (s.img) drawKen(s.img, [0, 0, 1.0, 0, 0, 1.06], t / s.dur, 60, 170, W - 120, H - 240);
+        if (s.img) drawKen(s.img, [0, 0, 0.94, 0, 0, 1.0], t / s.dur, 40, 150, W - 80, H - 210, true);
         const a = Math.min(1, t / 1.2);
         ctx.globalAlpha = alpha * a;
         ctx.fillStyle = '#2f2a26'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -268,11 +268,12 @@
       ctx.restore();
     }
     // Zoom et travelling doux (effet « Ken Burns »).
-    function drawKen(img, m, p, x, y, w, hh) {
+    function drawKen(img, m, p, x, y, w, hh, contain) {
       const e = ease(Math.min(1, Math.max(0, p)));
       const [x0, y0, z0, x1, y1, z1] = m;
       const z = z0 + (z1 - z0) * e, ox = x0 + (x1 - x0) * e, oy = y0 + (y1 - y0) * e;
-      const base = Math.max(w / img.width, hh / img.height);
+      // « contain » : toute l'image reste visible (couverture, où le titre est souvent dessiné en haut).
+      const base = (contain ? Math.min : Math.max)(w / img.width, hh / img.height);
       const dw = img.width * base * z, dh = img.height * base * z;
       ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, hh); ctx.clip();
       ctx.drawImage(img, x + (w - dw) / 2 + ox * w, y + (hh - dh) / 2 + oy * hh, dw, dh);

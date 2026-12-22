@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 RUN mkdir -p /opt/piper/voices; \
     case "$TARGETARCH" in arm64) A=aarch64 ;; *) A=x86_64 ;; esac; \
     ( curl -fsSL "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_${A}.tar.gz" | tar xz -C /opt \
-      && for v in siwis/medium upmc/medium tom/medium; do \
+      && for v in siwis/medium tom/medium; do \
            n="fr_FR-${v%/*}-${v#*/}"; \
            curl -fsSL -o "/opt/piper/voices/$n.onnx" "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/$v/$n.onnx" || exit 1; \
            curl -fsSL -o "/opt/piper/voices/$n.onnx.json" "https://huggingface.co/rhasspy/piper-voices/resolve/main/fr/fr_FR/$v/$n.onnx.json" || exit 1; \

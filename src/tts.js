@@ -16,7 +16,6 @@ const PIPER_BIN = process.env.BOOKIT_PIPER_BIN || '/opt/piper/piper';
 const PIPER_VOICES_DIR = process.env.BOOKIT_PIPER_VOICES || '/opt/piper/voices';
 const PIPER_VOICES = {
   'siwis-medium': 'Siwis (femme, douce)',
-  'upmc-medium': 'UPMC (femme)',
   'tom-medium': 'Tom (homme)',
 };
 const GEMINI_TTS_MODEL = process.env.BOOKIT_TTS_MODEL || 'gemini-3.1-flash-tts-preview';
@@ -114,7 +113,11 @@ async function voiceFile(provider, voice, text) {
     try {
       if (provider === 'maison') {
         if (!piperAvailable()) throw Object.assign(new Error('La voix de la maison n\'est pas installée.'), { status: 400 });
-        await synthPiper(voice, t, tmp);
+        try { await synthPiper(voice, t, tmp); } catch (e) {
+          console.error('[voix maison]', e.message);
+          if (voice === 'siwis-medium') throw Object.assign(new Error('La voix de la maison n\'a pas réussi à lire ce texte. Essayez une autre voix.'), { status: 502 });
+          await synthPiper('siwis-medium', t, tmp); // autre voix de secours
+        }
       } else if (provider === 'gemini') await synthGemini(voice, t, tmp);
       else throw Object.assign(new Error('Voix inconnue.'), { status: 400 });
       fs.renameSync(tmp, out);

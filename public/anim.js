@@ -40,7 +40,10 @@
   // Petit générateur aléatoire stable (mêmes particules à chaque lecture).
   function rng(seed) { let s = seed >>> 0 || 1; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
+  // Images et voix déjà intégrées (livre animé exporté en page web, lisible sans BookIt).
+  let OFFLINE = null;
   async function composite(pageId) {
+    if (OFFLINE) { const src = OFFLINE.images[pageId]; return src ? loadImage(src) : null; }
     const c = document.createElement('canvas'); c.width = 1600; c.height = 880;
     const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 1600, 880);
     let any = false;
@@ -63,7 +66,8 @@
   }
 
   // ======================================================================
-  async function open({ book, pages, effects }) {
+  async function open({ book, pages, effects, offline }) {
+    OFFLINE = offline || null;
     const inner = pages.filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
     const cover = pages.find((p) => p.kind === 'cover');
     const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
@@ -71,22 +75,25 @@
     const status = h('span', { class: 'muted' }, 'Préparation des images…');
     const playBtn = h('button', { class: 'btn-main btn-small', onclick: togglePlay }, '▶️ Lire');
     // Choix de la voix : « maison » (gratuite), « gemini » (payante, enregistrée une fois), navigateur, ou aucune.
-    const vinfo = await fetch('/api/voices').then((r) => r.json()).catch(() => ({ options: [], provider: 'navigateur', voice: '' }));
+    const vinfo = OFFLINE
+      ? (OFFLINE.voices.some(Boolean) ? { options: [{ provider: 'inclus', voices: [{ id: '', label: '' }] }], provider: 'inclus', voice: '' } : { options: [], provider: 'aucune', voice: '' })
+      : await fetch('/api/voices').then((r) => r.json()).catch(() => ({ options: [], provider: 'navigateur', voice: '' }));
     const voiceSel = h('select', { class: 'voice-sel', onchange: () => { pause(); prepareVoices(); } },
       h('option', { value: 'aucune|' }, '🔇 Sans voix'),
-      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, `${o.provider === 'gemini' ? '☁️ Gemini' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
+      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, o.provider === 'inclus' ? 'Avec la voix' : `${o.provider === 'gemini' ? '☁️ Gemini' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
     voiceSel.value = `${vinfo.provider}|${vinfo.voice}`;
     if (voiceSel.selectedIndex < 0) voiceSel.selectedIndex = Math.min(1, voiceSel.options.length - 1);
     const recBtn = h('button', { class: 'btn-small', onclick: record }, '🎬 Enregistrer en vidéo');
+    const webBtn = OFFLINE ? null : h('button', { class: 'btn-small', onclick: exportWeb, title: 'Un seul fichier à ouvrir dans n\'importe quel navigateur, même sans BookIt ni Internet' }, '🌐 Exporter en page web');
     const root = h('div', { class: 'anim' },
       h('div', { class: 'draw-top' },
-        h('button', { class: 'btn-ghost btn-small', onclick: close }, '← Fermer'),
+        OFFLINE ? null : h('button', { class: 'btn-ghost btn-small', onclick: close }, '← Fermer'),
         h('div', { class: 'title' }, '🎞️ ', book.title || 'Mon livre animé'),
         h('button', { class: 'btn-small', onclick: () => jump(-1) }, '⏮️'),
         playBtn,
         h('button', { class: 'btn-small', onclick: () => jump(1) }, '⏭️'),
         h('label', { style: 'display:flex;gap:6px;align-items:center;margin:0;font-weight:400' }, '🔊', voiceSel),
-        recBtn, status),
+        recBtn, webBtn, status),
       h('div', { class: 'anim-stage' }, canvas));
     document.body.append(root);
     document.body.style.overflow = 'hidden';
@@ -99,14 +106,14 @@
 
     // ----- Les « scènes » du livre -----
     const scenes = [];
-    scenes.push({ kind: 'cover', img: cover && cover.hasDrawing ? await composite(cover.id) : null, text: book.title || 'Mon livre', author: book.author });
+    scenes.push({ kind: 'cover', pageId: cover && cover.id, img: cover && cover.hasDrawing ? await composite(cover.id) : null, text: book.title || 'Mon livre', author: book.author });
     if (book.dedication && book.dedication.trim()) scenes.push({ kind: 'dedication', text: book.dedication.trim() });
     for (let i = 0; i < inner.length; i++) {
       status.textContent = `Préparation des images… ${i + 1}/${inner.length}`;
       const p = inner[i];
       const chosen = (effects || {})[p.id] || 'auto';
       scenes.push({
-        kind: 'page', n: i + 1, text: (p.text || '').trim(), img: p.hasDrawing ? await composite(p.id) : null,
+        kind: 'page', pageId: p.id, n: i + 1, text: (p.text || '').trim(), img: p.hasDrawing ? await composite(p.id) : null,
         effect: chosen === 'auto' ? autoEffect(`${p.text} ${p.imageDesc}`) : chosen,
         // Mouvement de caméra différent d'une page à l'autre.
         move: [[0, 0, 1.0, 0.04, 0.02, 1.12], [0.05, 0.03, 1.12, -0.02, 0, 1.02], [-0.04, 0.02, 1.05, 0.04, -0.01, 1.14], [0, 0.04, 1.14, 0, -0.02, 1.03]][i % 4],
@@ -126,9 +133,18 @@
     async function prepareVoices() {
       const token = ++voiceToken;
       const [provider, voice] = voiceSel.value.split('|');
-      scenes.forEach((s) => { s.audio = null; s.dur = s.baseDur; });
+      scenes.forEach((s) => { s.audio = null; s.audioUrl = null; s.dur = s.baseDur; });
       if (provider === 'aucune' || provider === 'navigateur') { status.textContent = `${inner.length} pages · prêt`; return; }
       if (!audioCtx) { audioCtx = new AudioContext(); recDest = audioCtx.createMediaStreamDestination(); }
+      if (provider === 'inclus') {
+        for (let k = 0; k < scenes.length; k++) {
+          const src = OFFLINE.voices[k]; if (!src) continue;
+          const s = scenes[k];
+          s.audio = await audioCtx.decodeAudioData(await fetch(src).then((x) => x.arrayBuffer()));
+          s.dur = Math.max(s.baseDur, (s.kind === 'cover' ? 0.6 : TURN) + s.audio.duration + 0.9);
+        }
+        status.textContent = ''; return;
+      }
       let k = 0, paid = 0;
       for (const s of scenes) {
         k++;
@@ -140,6 +156,7 @@
           if (token !== voiceToken) return;
           if (!r.cached && provider === 'gemini') paid++;
           if (r.url) {
+            s.audioUrl = r.url;
             const buf = await fetch(r.url).then((x) => x.arrayBuffer());
             s.audio = await audioCtx.decodeAudioData(buf);
             s.dur = Math.max(s.baseDur, (s.kind === 'cover' ? 0.6 : TURN) + s.audio.duration + 0.9);
@@ -369,6 +386,50 @@
       play();
     }
 
+    // ----- Exporter en page web : un seul fichier .html, avec images, voix, police et lecteur -----
+    async function exportWeb() {
+      pause();
+      webBtn.disabled = true;
+      try {
+        status.textContent = '🌐 Préparation de la page web… images';
+        const images = {};
+        for (const s of scenes) {
+          if (s.img && s.pageId) {
+            const c = document.createElement('canvas'); c.width = s.img.width; c.height = s.img.height;
+            c.getContext('2d').drawImage(s.img, 0, 0);
+            images[s.pageId] = c.toDataURL('image/jpeg', 0.88);
+          }
+        }
+        const toData = async (url) => { const b = await fetch(url).then((x) => x.blob()); return new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); }); };
+        status.textContent = '🌐 Préparation de la page web… voix';
+        const voices = [];
+        for (const s of scenes) voices.push(s.audioUrl ? await toData(s.audioUrl) : null);
+        status.textContent = '🌐 Préparation de la page web… lecteur';
+        let css = await fetch('/app.css').then((x) => x.text());
+        for (const m of [...new Set(css.match(/\/fonts\/[\w.-]+\.woff2/g) || [])]) css = css.split(m).join(await toData(m));
+        const js = await fetch('/anim.js').then((x) => x.text());
+        const data = {
+          book: { title: book.title, author: book.author, dedication: book.dedication },
+          pages: pages.filter((p) => p.kind === 'page' || p.kind === 'cover').map((p) => ({ id: p.id, kind: p.kind, idx: p.idx, text: p.text, imageDesc: p.imageDesc, hasDrawing: !!images[p.id] })),
+          effects, offline: { images, voices },
+        };
+        const safe = (x) => x.replace(/<\/(script|style)/gi, '<\\/$1');
+        const esc = (t) => String(t || '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const html = `<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(book.title || 'Mon livre animé')}</title>
+<style>${safe(css)}</style></head>
+<body><script>${safe(js)}</script>
+<script>AnimBook.open(${JSON.stringify(data).replace(/</g, '\\u003c')});</script></body></html>`;
+        const a = h('a', { href: URL.createObjectURL(new Blob([html], { type: 'text/html' })), download: `${(book.title || 'mon-livre').replace(/[^\p{L}\p{N}]+/gu, '-')}-anime.html` });
+        document.body.append(a); a.click();
+        setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
+        status.textContent = voices.some(Boolean) ? '✅ Page web prête, avec la voix' : '✅ Page web prête (sans voix : choisissez une voix « Maison » ou « Gemini » pour l\'inclure)';
+      } catch (e) {
+        console.error(e); status.textContent = '😕 La page web n\'a pas pu être créée.';
+      } finally { webBtn.disabled = false; }
+    }
+
     function close() {
       state.closed = true; voiceToken++; pause(); stopAudio(); if (audioCtx) audioCtx.close();
       if (state.recorder) { try { state.recorder.stop(); } catch { /* déjà arrêté */ } }
@@ -377,7 +438,7 @@
     }
     function onKey(e) {
       if (e.key === ' ') { e.preventDefault(); togglePlay(); }
-      else if (e.key === 'ArrowRight') jump(1); else if (e.key === 'ArrowLeft') jump(-1); else if (e.key === 'Escape') close();
+      else if (e.key === 'ArrowRight') jump(1); else if (e.key === 'ArrowLeft') jump(-1); else if (e.key === 'Escape' && !OFFLINE) close();
     }
     document.addEventListener('keydown', onKey);
     await document.fonts.ready;

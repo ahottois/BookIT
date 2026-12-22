@@ -110,11 +110,24 @@
         h('div', { class: 'meta' },
           h('div', { class: 'title' }, b.title || 'Livre sans titre'),
           h('div', { class: 'muted', style: 'font-size:.9rem' }, progressText(b.progress)),
-          h('div', { class: 'progress' }, h('div', { style: `width:${b.progress.percent}%` }))))));
+          h('div', { class: 'progress' }, h('div', { style: `width:${b.progress.percent}%` })),
+          h('a', { class: 'export-link', href: `/api/books/${b.id}/export`, title: 'Enregistrer tout le livre dans un fichier (pour le garder, l\'envoyer ou le réimporter)', onclick: (e) => e.stopPropagation() }, '💾 Exporter')))));
+    // Réimporter un livre exporté (fichier .bookit) : il arrive comme un nouveau livre.
+    const fileIn = h('input', { type: 'file', accept: '.bookit,application/json', style: 'display:none', onchange: async () => {
+      const f = fileIn.files[0]; if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        const b = await api('/books/import', { method: 'POST', body: data });
+        toast(`« ${b.title || 'Livre sans titre'} » est de retour dans la bibliothèque ! 📚`);
+        viewLibrary();
+      } catch (e) { toast('😕 ' + (e instanceof SyntaxError ? 'Ce fichier n\'est pas un livre BookIt.' : e.message)); }
+      fileIn.value = '';
+    } });
     $app.replaceChildren(topbar(), h('div', { class: 'wrap' },
       h('h1', {}, 'Ma bibliothèque'),
       h('p', { class: 'muted' }, books.length ? 'Touchez un livre pour continuer là où vous vous étiez arrêtée.' : 'Votre premier livre vous attend. Touchez le grand bouton pour commencer !'),
-      shelf));
+      shelf,
+      h('p', { style: 'margin-top:22px' }, fileIn, h('button', { class: 'btn-ghost', onclick: () => fileIn.click() }, '📥 Importer un livre (fichier .bookit)'))));
   }
   function thumbImgs(pageId) {
     return [h('img', { src: `/api/pages/${pageId}/drawing/colors`, alt: '', onerror: (e) => e.target.remove() }),

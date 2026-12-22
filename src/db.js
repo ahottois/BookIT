@@ -231,6 +231,56 @@ function removeDrawingFiles(pageId) {
   for (const layer of LAYERS) fs.rmSync(drawingPath(pageId, layer), { force: true });
 }
 
+// ----- Exporter / réimporter un livre entier (un seul fichier .bookit, en JSON) -----
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+function exportBook(id) {
+  const book = getBook(id);
+  if (!book) return null;
+  const data = {};
+  for (const k of BOOK_FIELDS) if (book[k] !== undefined) data[k] = book[k];
+  const pages = db.prepare('SELECT * FROM pages WHERE book_id = ? ORDER BY kind, idx').all(id).map((p) => {
+    const layers = {};
+    if (p.has_drawing) for (const l of LAYERS) { const f = drawingPath(p.id, l); if (fs.existsSync(f)) layers[l] = fs.readFileSync(f).toString('base64'); }
+    return { id: p.id, kind: p.kind, idx: p.idx, part: p.part, text: p.text, imageDesc: p.image_desc, layers };
+  });
+  return { format: 'bookit', version: 1, exportedAt: now(), book: data, pages };
+}
+function importBook(file) {
+  if (!file || file.format !== 'bookit' || !file.book || !Array.isArray(file.pages)) throw new Error('Ce fichier n\'est pas un livre BookIt.');
+  const id = newId(); const t = now();
+  const idMap = {};
+  const written = [];
+  try {
+    db.exec('BEGIN');
+    db.prepare('INSERT INTO books (id, data, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, '{}', t, t);
+    const kinds = { page: 0, cover: 0, hero: 0, asset: 0 };
+    for (const p of file.pages.slice(0, 300)) {
+      if (!p || !(p.kind in kinds)) continue;
+      if ((p.kind === 'cover' || p.kind === 'hero') && kinds[p.kind]) continue; // une seule couverture et un seul héros
+      kinds[p.kind]++;
+      const pid = newId(); idMap[String(p.id)] = pid;
+      const str = (v, n) => String(v == null ? '' : v).slice(0, n);
+      let has = 0;
+      for (const l of LAYERS) {
+        const buf = p.layers && typeof p.layers[l] === 'string' ? Buffer.from(p.layers[l], 'base64') : null;
+        if (buf && buf.length > 8 && buf.subarray(0, 8).equals(PNG_SIG)) { fs.writeFileSync(drawingPath(pid, l), buf); written.push(pid); has = 1; }
+      }
+      db.prepare('INSERT INTO pages (id, book_id, kind, idx, part, text, image_desc, has_drawing, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(pid, id, p.kind, Number.isInteger(p.idx) ? p.idx : 0, str(p.part, 20), str(p.text, 2000), str(p.imageDesc, 2000), has, t);
+    }
+    for (const kind of ['cover', 'hero']) if (!kinds[kind]) db.prepare('INSERT INTO pages (id, book_id, kind, idx, updated_at) VALUES (?, ?, ?, 0, ?)').run(newId(), id, kind, t);
+    db.exec('COMMIT');
+  } catch (e) {
+    try { db.exec('ROLLBACK'); } catch { /* rien */ }
+    for (const pid of written) removeDrawingFiles(pid);
+    throw e;
+  }
+  const b = { ...file.book };
+  if (b.effects && typeof b.effects === 'object') b.effects = Object.fromEntries(Object.entries(b.effects).filter(([k]) => idMap[k]).map(([k, v]) => [idMap[k], v]));
+  b.pageCount = db.prepare("SELECT COUNT(*) AS n FROM pages WHERE book_id = ? AND kind = 'page'").get(id).n;
+  return updateBook(id, b);
+}
+
 // Réglages modifiables depuis la page « Réglages » de l'application.
 function getSetting(key) {
   const r = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
@@ -264,5 +314,5 @@ function progress(bookId) {
 module.exports = {
   db, DB_PATH, DATA_DIR, IMAGE_DIR, listBooks, getBook, createBook, updateBook, deleteBook,
   listPages, getPage, updatePage, setPageCount, reorderPages, insertPageAfter, deletePage,
-  saveDrawing, drawingPath, progress, getSetting, setSetting, createAsset,
+  saveDrawing, drawingPath, progress, getSetting, setSetting, createAsset, exportBook, importBook,
 };

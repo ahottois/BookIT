@@ -24,7 +24,8 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
-app.use((req, res, next) => (req.path === '/api/ai/embellish' ? next() : express.json({ limit: '1mb' })(req, res, next)));
+const BIG_BODY = new Set(['/api/ai/embellish', '/api/books/import']);
+app.use((req, res, next) => (BIG_BODY.has(req.path) ? next() : express.json({ limit: '1mb' })(req, res, next)));
 
 // Fichiers de l'interface et police.
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
@@ -143,6 +144,21 @@ api.post('/settings/test', async (req, res) => {
 
 api.get('/books', (req, res) => res.json(store.listBooks()));
 api.post('/books', (req, res) => res.json(store.createBook()));
+// Exporter un livre complet dans un fichier, et le réimporter (comme un nouveau livre).
+api.get('/books/:id/export', (req, res) => {
+  const book = bookOr404(req, res);
+  if (!book) return;
+  const name = (book.title || 'mon-livre').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'mon-livre';
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}.bookit"`);
+  res.send(JSON.stringify(store.exportBook(book.id)));
+});
+api.post('/books/import', express.json({ limit: '200mb' }), (req, res) => {
+  try { res.json(store.importBook(req.body)); } catch (e) {
+    console.error('[import]', e.message);
+    res.status(400).json({ error: /BookIt/.test(e.message) ? e.message : 'Ce fichier n\'a pas pu être importé.' });
+  }
+});
 api.get('/books/:id', (req, res) => {
   const book = bookOr404(req, res);
   if (book) res.json({ book, pages: store.listPages(book.id), progress: store.progress(book.id) });

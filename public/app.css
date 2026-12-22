@@ -207,3 +207,6 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .anim .draw-top { flex-wrap: wrap; }
 .anim-stage { display: flex; align-items: center; justify-content: center; min-height: 0; padding: 10px; }
 .anim-stage canvas { border-radius: 10px; box-shadow: 0 10px 40px rgba(0,0,0,.4); background: #fbf6ee; }
+
+.export-link { display: inline-block; margin-top: 8px; font-size: .9rem; color: var(--ink); text-decoration: none; padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,.05); }
+.export-link:hover { background: rgba(0,0,0,.1); }

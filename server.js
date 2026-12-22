@@ -8,6 +8,7 @@ const { buildPdf } = require('./src/pdf');
 const { scheduleBackups, runBackup } = require('./src/backup');
 const ai = require('./src/ai');
 const review = require('./src/review');
+const tts = require('./src/tts');
 
 if (!process.env.BOOKIT_PASSWORD) {
   console.error('Erreur : définissez le mot de passe dans BOOKIT_PASSWORD (fichier .env).');
@@ -97,6 +98,7 @@ function settingsOut() {
   return {
     geminiKeySet: !!key, geminiKeyHint: key ? `••••${key.slice(-4)}` : '',
     localAiUrl: ai.cfg.localUrl, aiDailyLimit: ai.cfg.dailyLimit, aiRemaining: ai.remaining(),
+    voiceOptions: tts.options(), voice: tts.defaults(),
   };
 }
 api.get('/settings', (req, res) => res.json(settingsOut()));
@@ -111,6 +113,10 @@ api.put('/settings', (req, res) => {
     const u = b.localAiUrl.trim().replace(/\/+$/, '');
     if (u && !/^https?:\/\/[^\s/]+(:\d+)?(\/[^\s]*)?$/.test(u)) return res.status(400).json({ error: 'L\'adresse doit ressembler à http://192.168.2.50:7860' });
     store.setSetting('localAiUrl', u);
+  }
+  if (typeof b.ttsProvider === 'string' && ['maison', 'gemini', 'navigateur'].includes(b.ttsProvider)) {
+    store.setSetting('ttsProvider', b.ttsProvider);
+    store.setSetting('ttsVoice', typeof b.ttsVoice === 'string' ? b.ttsVoice.slice(0, 40) : '');
   }
   if (b.aiDailyLimit !== undefined) {
     const n = Math.round(Number(b.aiDailyLimit));
@@ -197,6 +203,24 @@ api.get('/pages/:pageId/drawing/:layer', (req, res) => {
   if (!fs.existsSync(file)) return res.status(404).end();
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(file);
+});
+
+// Voix du livre animé : texte -> fichier audio (créé une seule fois, puis réutilisé).
+api.get('/voices', (req, res) => res.json({ options: tts.options(), ...tts.defaults() }));
+api.post('/voice', async (req, res) => {
+  const { provider, voice, text } = req.body || {};
+  try {
+    const r = await tts.voiceFile(String(provider || ''), String(voice || ''), String(text || ''));
+    if (!r) return res.json({ url: null });
+    res.json({ url: `/api/voice/${r.key}.wav`, cached: r.cached });
+  } catch (e) { console.error('[voix]', e.message); res.status(e.status || 500).json({ error: e.message }); }
+});
+api.get('/voice/:key.wav', (req, res) => {
+  if (!/^[a-f0-9]{32}$/.test(req.params.key)) return res.status(400).end();
+  const f = tts.fileOf(req.params.key);
+  if (!fs.existsSync(f)) return res.status(404).end();
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.sendFile(f);
 });
 
 api.get('/books/:id/check', (req, res) => {

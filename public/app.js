@@ -623,7 +623,26 @@
           h('button', { class: 'btn-ghost', onclick: async () => result(urlMsg, await api('/settings/test', { method: 'POST', body: { kind: 'local', value: urlInput.value } })) }, 'Tester')),
         urlMsg),
 
+      voiceCard(),
       h('button', { class: 'btn-ghost', onclick: () => go('#/') }, '← Retour à ma bibliothèque')));
+
+    function voiceCard() {
+      const msg = h('div', { class: 'hint', style: 'margin-top:8px;min-height:1.4em' });
+      const sel = h('select', {}, ...st.voiceOptions.flatMap((o) => (o.voices.length
+        ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, `${o.label} · ${v.label}`))
+        : [h('option', { value: `${o.provider}|` }, o.label)])));
+      sel.value = `${st.voice.provider}|${st.voice.voice}`;
+      return h('div', { class: 'card' },
+        h('h2', {}, '🎙️ Voix du livre animé'),
+        h('p', {}, 'La voix qui lit l\'histoire dans le livre animé (et dans la vidéo). Chaque page n\'est enregistrée qu\'une seule fois, puis réutilisée.'),
+        h('p', { class: 'muted' }, 'La voix Gemini coûte environ 1 centime par page, une seule fois. Elle apparaît quand une clé Gemini est enregistrée.'),
+        h('label', {}, 'Voix par défaut'), sel,
+        h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn-main', onclick: async () => {
+          const [ttsProvider, ttsVoice] = sel.value.split('|');
+          await save({ ttsProvider, ttsVoice }, msg, 'Voix enregistrée.');
+        } }, 'Enregistrer')),
+        msg);
+    }
   }
 
   // ---------- Navigation ----------

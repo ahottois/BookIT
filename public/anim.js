@@ -70,7 +70,13 @@
     const ctx = canvas.getContext('2d');
     const status = h('span', { class: 'muted' }, 'Préparation des images…');
     const playBtn = h('button', { class: 'btn-main btn-small', onclick: togglePlay }, '▶️ Lire');
-    const voiceBox = h('input', { type: 'checkbox', checked: 'speechSynthesis' in window ? true : null, disabled: 'speechSynthesis' in window ? null : true });
+    // Choix de la voix : « maison » (gratuite), « gemini » (payante, enregistrée une fois), navigateur, ou aucune.
+    const vinfo = await fetch('/api/voices').then((r) => r.json()).catch(() => ({ options: [], provider: 'navigateur', voice: '' }));
+    const voiceSel = h('select', { class: 'voice-sel', onchange: () => { pause(); prepareVoices(); } },
+      h('option', { value: 'aucune|' }, '🔇 Sans voix'),
+      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, `${o.provider === 'gemini' ? '☁️ Gemini' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
+    voiceSel.value = `${vinfo.provider}|${vinfo.voice}`;
+    if (voiceSel.selectedIndex < 0) voiceSel.selectedIndex = Math.min(1, voiceSel.options.length - 1);
     const recBtn = h('button', { class: 'btn-small', onclick: record }, '🎬 Enregistrer en vidéo');
     const root = h('div', { class: 'anim' },
       h('div', { class: 'draw-top' },
@@ -79,7 +85,7 @@
         h('button', { class: 'btn-small', onclick: () => jump(-1) }, '⏮️'),
         playBtn,
         h('button', { class: 'btn-small', onclick: () => jump(1) }, '⏭️'),
-        h('label', { style: 'display:flex;gap:6px;align-items:center;margin:0;font-weight:400' }, voiceBox, '🔊 Lire à voix haute'),
+        h('label', { style: 'display:flex;gap:6px;align-items:center;margin:0;font-weight:400' }, '🔊', voiceSel),
         recBtn, status),
       h('div', { class: 'anim-stage' }, canvas));
     document.body.append(root);
@@ -112,7 +118,41 @@
       const words = s.text ? s.text.split(/\s+/).length : 0;
       s.dur = s.kind === 'cover' ? 5 : s.kind === 'end' ? 4 : s.kind === 'dedication' ? 4.5 : Math.max(6, 2 + words * 0.42);
     });
-    status.textContent = `${inner.length} pages · prêt`;
+    scenes.forEach((s) => { s.baseDur = s.dur; });
+
+    // ----- Voix enregistrées (créées une seule fois sur le serveur, puis réutilisées) -----
+    let audioCtx = null, recDest = null, currentSrc = null, voiceToken = 0;
+    const voiceText = (s) => (s.kind === 'cover' ? [s.text, s.author ? `par ${s.author}` : ''].filter(Boolean).join(', ') : s.kind === 'end' ? 'Fin.' : s.text || '');
+    async function prepareVoices() {
+      const token = ++voiceToken;
+      const [provider, voice] = voiceSel.value.split('|');
+      scenes.forEach((s) => { s.audio = null; s.dur = s.baseDur; });
+      if (provider === 'aucune' || provider === 'navigateur') { status.textContent = `${inner.length} pages · prêt`; return; }
+      if (!audioCtx) { audioCtx = new AudioContext(); recDest = audioCtx.createMediaStreamDestination(); }
+      let k = 0, paid = 0;
+      for (const s of scenes) {
+        k++;
+        const txt = voiceText(s);
+        if (!txt) continue;
+        status.textContent = `🎙️ Préparation de la voix… ${k}/${scenes.length}`;
+        try {
+          const r = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, voice, text: txt }) }).then((x) => x.json().then((j) => (x.ok ? j : Promise.reject(new Error(j.error || 'Erreur')))));
+          if (token !== voiceToken) return;
+          if (!r.cached && provider === 'gemini') paid++;
+          if (r.url) {
+            const buf = await fetch(r.url).then((x) => x.arrayBuffer());
+            s.audio = await audioCtx.decodeAudioData(buf);
+            s.dur = Math.max(s.baseDur, (s.kind === 'cover' ? 0.6 : TURN) + s.audio.duration + 0.9);
+          }
+        } catch (e) {
+          if (token !== voiceToken) return;
+          status.textContent = '😕 ' + e.message; return;
+        }
+      }
+      status.textContent = paid ? `✅ Voix prête (${paid} passage${paid > 1 ? 's' : ''} enregistré${paid > 1 ? 's' : ''}, réutilisé${paid > 1 ? 's' : ''} gratuitement ensuite)` : '✅ Voix prête';
+    }
+    function stopAudio() { if (currentSrc) { try { currentSrc.stop(); } catch { /* déjà fini */ } currentSrc = null; } if (window.speechSynthesis) window.speechSynthesis.cancel(); }
+    await prepareVoices();
 
     // ----- Lecture -----
     const state = { i: 0, t: 0, playing: false, last: 0, raf: 0, spoken: -1, closed: false, recorder: null };
@@ -122,22 +162,32 @@
       if (state.i >= scenes.length - 1 && state.t >= scene().dur) { state.i = 0; state.t = 0; state.spoken = -1; }
       state.playing = true; state.last = performance.now(); playBtn.textContent = '⏸️ Pause';
       if (window.speechSynthesis) window.speechSynthesis.resume();
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
       loop();
     }
     function pause() {
       state.playing = false; playBtn.textContent = '▶️ Lire'; cancelAnimationFrame(state.raf);
       if (window.speechSynthesis) window.speechSynthesis.pause();
+      if (audioCtx && audioCtx.state === 'running') audioCtx.suspend();
     }
     function jump(d) {
       state.i = Math.max(0, Math.min(scenes.length - 1, state.i + d)); state.t = 0; state.spoken = -1;
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
+      stopAudio();
       draw();
     }
     function speak(s) {
-      if (!voiceBox.checked || !window.speechSynthesis || state.recorder) return;
-      const txt = s.kind === 'cover' ? [s.text, s.author ? `par ${s.author}` : ''].filter(Boolean).join(', ') : s.kind === 'end' ? 'Fin.' : s.text;
+      const provider = voiceSel.value.split('|')[0];
+      stopAudio();
+      if (s.audio && audioCtx) {
+        const src = audioCtx.createBufferSource(); src.buffer = s.audio;
+        src.connect(audioCtx.destination); if (recDest) src.connect(recDest);
+        s.speaking = true; src.onended = () => { s.speaking = false; if (currentSrc === src) currentSrc = null; };
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        src.start(); currentSrc = src; return;
+      }
+      if (provider !== 'navigateur' || !window.speechSynthesis || state.recorder) return;
+      const txt = voiceText(s);
       if (!txt) return;
-      window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(txt);
       u.lang = 'fr-FR'; u.rate = 0.9; u.pitch = 1.05;
       const v = window.speechSynthesis.getVoices().find((x) => /^fr/i.test(x.lang));
@@ -296,7 +346,10 @@
       if (!canvas.captureStream || !window.MediaRecorder) { alert('Ce navigateur ne sait pas enregistrer de vidéo. Essayez avec Chrome ou Edge.'); return; }
       const types = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'];
       const type = types.find((x) => MediaRecorder.isTypeSupported(x)) || '';
-      const rec = new MediaRecorder(canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 6_000_000 });
+      const stream = canvas.captureStream(30);
+      const withVoice = recDest && scenes.some((x) => x.audio);
+      if (withVoice) recDest.stream.getAudioTracks().forEach((tr) => stream.addTrack(tr));
+      const rec = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 6_000_000 });
       const chunks = [];
       rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
       rec.onstop = () => {
@@ -308,15 +361,15 @@
         setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 60000);
       };
       state.recorder = rec;
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
-      state.i = 0; state.t = 0; state.spoken = 0;
+      stopAudio();
+      state.i = 0; state.t = 0; state.spoken = -1;
       rec.start(1000);
-      recBtn.textContent = '⏹️ Arrêter l\'enregistrement'; status.textContent = '🔴 Enregistrement… (le livre se lit en entier)';
+      recBtn.textContent = '⏹️ Arrêter l\'enregistrement'; status.textContent = withVoice ? '🔴 Enregistrement avec la voix… (le livre se lit en entier)' : '🔴 Enregistrement… (sans voix : choisissez une voix « Maison » ou « Gemini » pour l\'inclure)';
       play();
     }
 
     function close() {
-      state.closed = true; pause(); if (window.speechSynthesis) window.speechSynthesis.cancel();
+      state.closed = true; voiceToken++; pause(); stopAudio(); if (audioCtx) audioCtx.close();
       if (state.recorder) { try { state.recorder.stop(); } catch { /* déjà arrêté */ } }
       window.removeEventListener('resize', fit); document.removeEventListener('keydown', onKey);
       document.body.style.overflow = ''; root.remove();

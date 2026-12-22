@@ -48,7 +48,21 @@ app.post('/api/logout', (req, res) => { auth.clearSession(res); res.json({ ok: t
 app.get('/api/me', (req, res) => res.json({ loggedIn: auth.tokenOk(auth.readCookie(req)) }));
 
 const api = express.Router();
-api.use(auth.requireAuth);
+// Lecture libre pour toute la maison : on peut lire les livres, les voir animés et écouter les voix déjà faites
+// ou gratuites, sans mot de passe. Tout le reste (modifier, IA payante, réglages) demande le mot de passe.
+const PUBLIC_GET = [
+  /^\/books$/, /^\/books\/[\w-]+$/, /^\/books\/[\w-]+\/pdf$/, /^\/books\/[\w-]+\/myvoice(\/[\w-]+)?$/,
+  /^\/pages\/[\w-]+\/drawing\/(lines|colors)$/, /^\/voices$/, /^\/voice\/[a-f0-9]{32}\.wav$/, /^\/config$/,
+];
+api.use((req, res, next) => {
+  const logged = auth.tokenOk(auth.readCookie(req));
+  req.loggedIn = logged;
+  if (logged) return next();
+  if (req.method === 'GET' && PUBLIC_GET.some((r) => r.test(req.path))) return next();
+  // Voix : la voix de la maison est gratuite ; une voix Gemini déjà enregistrée aussi. Jamais de nouvel appel payant.
+  if (req.method === 'POST' && req.path === '/voice') return next();
+  return auth.requireAuth(req, res, next);
+});
 
 const bookOr404 = (req, res) => {
   const book = store.getBook(req.params.id);
@@ -232,6 +246,9 @@ api.get('/pages/:pageId/drawing/:layer', (req, res) => {
 api.get('/voices', (req, res) => res.json({ options: tts.options(), ...tts.defaults() }));
 api.post('/voice', async (req, res) => {
   const { provider, voice, text } = req.body || {};
+  if (!req.loggedIn && provider !== 'maison' && !tts.isCached(String(provider || ''), String(voice || ''), String(text || ''))) {
+    return res.status(401).json({ error: 'Cette voix n\'est pas encore enregistrée. Il faut le mot de passe pour la créer.' });
+  }
   try {
     const r = await tts.voiceFile(String(provider || ''), String(voice || ''), String(text || ''));
     if (!r) return res.json({ url: null });

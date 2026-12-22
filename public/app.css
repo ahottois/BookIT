@@ -233,3 +233,8 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .diff ins { background: #d9f0dc; color: #24572e; text-decoration: none; font-weight: 700; border-radius: 4px; padding: 0 2px; }
 .card.kept { outline: 3px solid #bfe3c5; }
 .card.refused { opacity: .7; }
+
+.read-tile { cursor: default; }
+.read-tile .cover { cursor: pointer; }
+.read-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }

@@ -66,7 +66,7 @@
   }
 
   // ======================================================================
-  async function open({ book, pages, effects, offline }) {
+  async function open({ book, pages, effects, offline, readOnly }) {
     OFFLINE = offline || null;
     const inner = pages.filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
     const cover = pages.find((p) => p.kind === 'cover');
@@ -84,11 +84,11 @@
     // « Ma voix » : proposée dès qu'au moins une page a été enregistrée.
     let myVoice = OFFLINE ? {} : await fetch(`/api/books/${book.id}/myvoice`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
     const myOpt = h('option', { value: 'mavoix|' }, '🎤 Ma voix (enregistrée)');
-    if (!OFFLINE) voiceSel.insertBefore(myOpt, voiceSel.options[1] || null);
+    if (!OFFLINE && (!readOnly || Object.keys(myVoice).length)) voiceSel.insertBefore(myOpt, voiceSel.options[1] || null);
     voiceSel.value = Object.keys(myVoice).length ? 'mavoix|' : `${vinfo.provider}|${vinfo.voice}`;
     if (voiceSel.selectedIndex < 0) voiceSel.selectedIndex = Math.min(1, voiceSel.options.length - 1);
     const recBtn = h('button', { class: 'btn-small', onclick: record }, '🎬 Enregistrer en vidéo');
-    const micBtn = OFFLINE ? null : h('button', { class: 'btn-small', onclick: () => karaoke() }, '🎤 Enregistrer ma voix');
+    const micBtn = OFFLINE || readOnly ? null : h('button', { class: 'btn-small', onclick: () => karaoke() }, '🎤 Enregistrer ma voix');
     const webBtn = OFFLINE ? null : h('button', { class: 'btn-small', onclick: exportWeb, title: 'Un seul fichier à ouvrir dans n\'importe quel navigateur, même sans BookIt ni Internet' }, '🌐 Exporter en page web');
     const root = h('div', { class: 'anim' },
       h('div', { class: 'draw-top' },
@@ -155,7 +155,7 @@
             s.dur = Math.max(s.baseDur, (s.kind === 'cover' ? 0.6 : TURN) + s.audio.duration + 0.9);
           } catch (e) { console.error(e); missing++; }
         }
-        status.textContent = missing ? `🎤 ${missing} page${missing > 1 ? 's' : ''} pas encore enregistrée${missing > 1 ? 's' : ''} (touchez « Enregistrer ma voix »)` : '✅ Votre voix est prête';
+        status.textContent = missing ? `🎤 ${missing} page${missing > 1 ? 's' : ''} pas encore enregistrée${missing > 1 ? 's' : ''} ${readOnly ? '' : '(touchez « Enregistrer ma voix »)'}` : '✅ Votre voix est prête';
         return;
       }
       if (provider === 'inclus') {
@@ -167,14 +167,15 @@
         }
         status.textContent = ''; return;
       }
-      let k = 0, paid = 0;
+      let k = 0, paid = 0, locked = 0;
       for (const s of scenes) {
         k++;
         const txt = voiceText(s);
         if (!txt) continue;
         status.textContent = `🎙️ Préparation de la voix… ${k}/${scenes.length}`;
         try {
-          const r = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, voice, text: txt }) }).then((x) => x.json().then((j) => (x.ok ? j : Promise.reject(new Error(j.error || 'Erreur')))));
+          const r = await fetch('/api/voice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, voice, text: txt }) }).then((x) => x.json().then((j) => (x.ok ? j : x.status === 401 ? { url: null, locked: true } : Promise.reject(new Error(j.error || 'Erreur')))));
+          if (r.locked) { locked++; continue; }
           if (token !== voiceToken) return;
           if (!r.cached && provider === 'gemini') paid++;
           if (r.url) {
@@ -188,6 +189,7 @@
           status.textContent = '😕 ' + e.message; return;
         }
       }
+      if (locked) { status.textContent = `🔒 ${locked} page${locked > 1 ? 's' : ''} sans cette voix (pas encore enregistrée). Choisissez « 🏠 Maison », gratuite.`; return; }
       status.textContent = paid ? `✅ Voix prête (${paid} passage${paid > 1 ? 's' : ''} enregistré${paid > 1 ? 's' : ''}, réutilisé${paid > 1 ? 's' : ''} gratuitement ensuite)` : '✅ Voix prête';
     }
     function sceneKey(s) { return s.kind === 'cover' || s.kind === 'page' ? s.pageId : s.kind; }

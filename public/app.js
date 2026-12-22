@@ -76,8 +76,9 @@
     return h('div', { class: 'topbar' },
       h('div', { class: 'brand', onclick: () => go('#/') }, '📖 BookIt'),
       h('div', { class: 'spacer' }), saver.el, extra || null,
+      h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/lire') }, '📚 Lecture'),
       h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/reglages') }, '⚙️ Réglages'),
-      h('button', { class: 'btn-ghost btn-small', onclick: async () => { await api('/logout', { method: 'POST' }); go('#/connexion'); } }, 'Quitter'));
+      h('button', { class: 'btn-ghost btn-small', title: 'Fermer l\'atelier : il faudra le mot de passe pour modifier à nouveau', onclick: async () => { await api('/logout', { method: 'POST' }); go('#/lire'); } }, '🔒 Quitter'));
   }
 
   // ---------- Écran : connexion ----------
@@ -89,11 +90,38 @@
       try { await api('/login', { method: 'POST', body: { password: pwd.value } }); go('#/'); }
       catch (ex) { err.textContent = ex.message; pwd.select(); }
     } },
-    h('div', { class: 'logo' }, '📖'), h('h1', {}, 'Bienvenue dans BookIt'),
-    h('p', { class: 'muted' }, 'L\'atelier pour écrire et dessiner vos livres pour enfants.'),
-    pwd, h('div', { style: 'height:14px' }), h('button', { class: 'btn-main', type: 'submit', style: 'width:100%' }, 'Entrer'), err);
+    h('div', { class: 'logo' }, '✏️'), h('h1', {}, 'Entrer dans l\'atelier'),
+    h('p', { class: 'muted' }, 'Pour écrire, dessiner ou modifier les livres, il faut le mot de passe.'),
+    pwd, h('div', { style: 'height:14px' }), h('button', { class: 'btn-main', type: 'submit', style: 'width:100%' }, 'Entrer'), err,
+    h('div', { style: 'height:10px' }), h('button', { class: 'btn-ghost', type: 'button', style: 'width:100%', onclick: () => go('#/lire') }, '📚 Retour à la lecture'));
     $app.replaceChildren(form);
     pwd.focus();
+  }
+
+  // ---------- Écran : lecture (sans mot de passe, pour toute la maison) ----------
+  async function viewReading(loggedIn) {
+    const books = (await api('/books')).filter((b) => b.progress && (b.progress.written > 0 || b.coverId));
+    const shelf = h('div', { class: 'shelf' }, books.map((b) => h('div', { class: 'book-tile read-tile' },
+      h('div', { class: 'cover', role: 'button', tabindex: 0, onclick: () => openReader(b.id) }, b.coverId ? thumbImgs(b.coverId) : '📘'),
+      h('div', { class: 'meta' },
+        h('div', { class: 'title' }, b.title || 'Livre sans titre'),
+        b.author ? h('div', { class: 'muted', style: 'font-size:.9rem' }, `par ${b.author}`) : null,
+        h('div', { class: 'read-actions' },
+          h('button', { class: 'btn-main btn-small', onclick: () => openReader(b.id) }, '🎞️ Lire le livre animé'),
+          h('a', { class: 'btn btn-ghost btn-small', href: `/api/books/${b.id}/pdf`, target: '_blank', rel: 'noopener' }, '📄 Livre à imprimer'))))));
+    $app.replaceChildren(
+      h('div', { class: 'topbar' },
+        h('div', { class: 'brand', onclick: () => go('#/lire') }, '📖 BookIt'), h('div', { class: 'spacer' }),
+        loggedIn ? h('button', { class: 'btn-main btn-small', onclick: () => go('#/') }, '✏️ Retour à l\'atelier')
+          : h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/connexion') }, '✏️ Modifier les livres (mot de passe)')),
+      h('div', { class: 'wrap' },
+        h('h1', {}, '📚 Nos livres'),
+        h('p', { class: 'muted' }, books.length ? 'Touchez un livre pour le lire, avec les images qui bougent et la voix qui raconte.' : 'Il n\'y a pas encore de livre à lire. Ils apparaîtront ici dès qu\'ils auront du texte.'),
+        shelf));
+  }
+  async function openReader(id) {
+    const data = await api(`/books/${id}`);
+    window.AnimBook.open({ book: data.book, pages: data.pages, effects: data.book.effects, readOnly: true });
   }
 
   // ---------- Écran : ma bibliothèque ----------
@@ -697,7 +725,9 @@
     try {
       if (parts[0] === 'connexion') return viewLogin();
       const me = await fetch('/api/me').then((r) => r.json());
-      if (!me.loggedIn) return go('#/connexion');
+      // Sans mot de passe : la lecture seule. Toute autre page demande le mot de passe.
+      if (parts[0] === 'lire') return await viewReading(me.loggedIn);
+      if (!me.loggedIn) return (parts[0] ? go('#/connexion') : go('#/lire'));
       if (parts[0] === 'reglages') return await viewSettings();
       if (parts[0] === 'livre' && parts[1]) {
         const id = parts[1];

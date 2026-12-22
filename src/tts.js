@@ -128,4 +128,9 @@ async function voiceFile(provider, voice, text) {
   return job;
 }
 
-module.exports = { options, defaults, voiceFile, fileOf, piperAvailable, PIPER_VOICES, GEMINI_VOICES };
+function isCached(provider, voice, text) {
+  const t = String(text || '').trim().slice(0, 2000);
+  return !!t && fs.existsSync(fileOf(keyOf(provider, voice, t)));
+}
+
+module.exports = { isCached, options, defaults, voiceFile, fileOf, piperAvailable, PIPER_VOICES, GEMINI_VOICES };

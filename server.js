@@ -7,6 +7,7 @@ const auth = require('./src/auth');
 const { buildPdf } = require('./src/pdf');
 const { scheduleBackups, runBackup } = require('./src/backup');
 const ai = require('./src/ai');
+const review = require('./src/review');
 
 if (!process.env.BOOKIT_PASSWORD) {
   console.error('Erreur : définissez le mot de passe dans BOOKIT_PASSWORD (fichier .env).');
@@ -196,6 +197,15 @@ api.get('/pages/:pageId/drawing/:layer', (req, res) => {
   if (!fs.existsSync(file)) return res.status(404).end();
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(file);
+});
+
+api.get('/books/:id/check', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  res.json({ issues: review.freeChecks(req.params.id), aiAvailable: !!ai.cfg.apiKey });
+});
+api.post('/books/:id/review', async (req, res) => {
+  if (!bookOr404(req, res)) return;
+  try { res.json(await review.aiReview(req.params.id)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 api.get('/books/:id/pdf', (req, res) => {

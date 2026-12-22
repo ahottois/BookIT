@@ -139,7 +139,8 @@
     return h('nav', { class: 'steps' }, STEPS.map((s) => h('button', {
       class: `step-pill${s.n === current ? ' active' : ''}${s.n < (book.step || 1) && s.n !== current ? ' done' : ''}`,
       onclick: () => go(stepHash(book.id, s.n)),
-    }, h('span', { class: 'n' }, s.n < (book.step || 1) && s.n !== current ? '✓' : String(s.n)), s.label)));
+    }, h('span', { class: 'n' }, s.n < (book.step || 1) && s.n !== current ? '✓' : String(s.n)), s.label)),
+    h('button', { class: `step-pill check-pill${current === 'check' ? ' active' : ''}`, onclick: () => go(`#/livre/${book.id}/verifier`) }, '🔍 Vérifier mon livre'));
   }
 
   // Personnages et décors du livre, pour l'atelier (le héros en premier).
@@ -432,6 +433,63 @@
     rail.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
+  // Vérifier mon livre : vérifications gratuites, puis relecture du texte par l'IA si on le demande.
+  async function viewCheck(id) {
+    const { book, pages } = await loadBook(id);
+    const inner = pages.filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
+    const { issues, aiAvailable } = await api(`/books/${id}/check`);
+    const pageLink = (n) => h('button', { class: 'btn-ghost btn-small', onclick: () => go(`#/livre/${id}/pages/${inner[n - 1].id}`) }, `Aller à la page ${n} →`);
+    const warn = issues.filter((x) => x.level === 'warn').length;
+    const general = issues.filter((x) => x.page == null);
+    const byPage = new Map();
+    issues.filter((x) => x.page != null).forEach((x) => { if (!byPage.has(x.page)) byPage.set(x.page, []); byPage.get(x.page).push(x); });
+    const icon = (l) => (l === 'warn' ? '⚠️ ' : '💡 ');
+
+    const aiBox = h('div');
+    const aiBtn = h('button', { class: 'btn-main ai-btn', style: 'color:var(--ink)', onclick: runAI }, '✨ Faire relire le texte par l\'IA');
+    async function runAI() {
+      aiBtn.disabled = true; aiBox.replaceChildren(h('p', { class: 'muted' }, '⏳ L\'IA relit votre livre… (quelques secondes)'));
+      try {
+        const r = await api(`/books/${id}/review`, { method: 'POST' });
+        aiBox.replaceChildren(...[
+          r.cached ? h('p', { class: 'hint' }, 'Le texte n\'a pas changé depuis la dernière relecture : voici le même résultat, sans nouveau coût.') : null,
+          r.general.length ? h('div', { class: 'helpbox' }, h('h3', {}, '📖 Sur l\'histoire'), h('ul', {}, r.general.map((g) => h('li', {}, g)))) : null,
+          !r.pages.length ? h('p', {}, '🎉 Aucune faute trouvée, bravo !') : null,
+          ...r.pages.map((p) => {
+            const card = h('div', { class: 'card', style: 'padding:18px' },
+              h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap' }, h('h3', { style: 'margin:0' }, `Page ${p.page}`), pageLink(p.page)),
+              p.notes.length ? h('ul', { style: 'margin:8px 0' }, p.notes.map((n) => h('li', {}, n))) : null);
+            if (p.corrected) {
+              const apply = h('button', { class: 'btn-main btn-small', onclick: async () => {
+                await api(`/pages/${p.pageId}`, { method: 'PATCH', body: { text: p.corrected } });
+                apply.disabled = true; apply.textContent = '✓ Correction appliquée'; toast('Correction appliquée ✍️');
+              } }, '✍️ Appliquer la correction');
+              card.append(
+                h('div', { class: 'diff' }, h('div', {}, h('b', {}, 'Votre texte'), h('p', {}, p.original)), h('div', {}, h('b', {}, 'Corrigé'), h('p', {}, p.corrected))),
+                apply);
+            }
+            return card;
+          })].filter(Boolean));
+      } catch (e) { aiBox.replaceChildren(h('p', { style: 'color:#a33' }, '😕 ' + e.message)); }
+      finally { aiBtn.disabled = false; }
+    }
+
+    $app.replaceChildren(topbar(), stepsBar(book, 'check'), h('div', { class: 'wrap' },
+      h('div', { class: 'card' },
+        h('div', { class: 'step-head' }, h('div', { class: 'big' }, '🔍'),
+          h('div', {}, h('h1', {}, 'Vérifier mon livre'), h('p', { class: 'muted' }, 'BookIt regarde la mise en page et ce qu\'il reste à faire. L\'IA peut ensuite relire le texte.'))),
+        h('h2', {}, warn ? `${warn} point${warn > 1 ? 's' : ''} à regarder` : '✅ La mise en page est bonne'),
+        general.length ? h('ul', {}, general.map((x) => h('li', {}, icon(x.level), x.msg))) : null,
+        ...[...byPage.entries()].map(([n, list]) => h('div', { class: 'check-row' },
+          h('div', {}, h('b', {}, `Page ${n}`), h('ul', { style: 'margin:4px 0' }, list.map((x) => h('li', {}, icon(x.level), x.msg)))), pageLink(n))),
+        !issues.length ? h('p', {}, '🎉 Tout est prêt. Votre livre peut être imprimé !') : null),
+      h('div', { class: 'card' },
+        h('h2', {}, '✨ Relecture du texte par l\'IA'),
+        aiAvailable
+          ? h('div', {}, h('p', { class: 'muted' }, 'L\'IA corrige les fautes et donne quelques conseils. Elle ne lit que le texte (pas les images) : cela coûte moins d\'un centime, et rien si le texte n\'a pas changé.'), aiBtn, h('div', { style: 'height:14px' }), aiBox)
+          : h('p', { class: 'muted' }, 'Pour faire relire le texte par l\'IA, ajoutez une clé Gemini dans ⚙️ Réglages.'))));
+  }
+
   // Étape 6 : la couverture et le PDF
   async function viewStep6(id) {
     const data = await loadBook(id);
@@ -465,6 +523,7 @@
         : h('div', { class: 'celebrate card' }, h('div', { class: 'big' }, '🎉'), h('h2', {}, 'Bravo ! Votre livre est terminé !'), h('p', {}, 'Téléchargez-le et imprimez-le pour le tenir entre vos mains.')),
       h('div', { style: 'display:flex;gap:12px;flex-wrap:wrap;margin:14px 0' },
         h('button', { class: 'btn-ghost', onclick: async () => { refreshPreview(); } }, '🔄 Mettre à jour l\'aperçu'),
+        h('button', { class: 'btn-ghost', onclick: () => go(`#/livre/${id}/verifier`) }, '🔍 Vérifier mon livre'),
         h('a', { class: 'btn btn-main', href: `/api/books/${id}/pdf?download=1` }, '⬇️ Télécharger le PDF')),
       h('p', { class: 'hint' }, 'Pour imprimer : ouvrez le PDF, choisissez « A4 », orientation « Paysage », et « Taille réelle » (ou 100 %). Un papier un peu épais (120 g ou plus) rend les couleurs plus belles.'),
       frame,
@@ -566,6 +625,7 @@
       if (parts[0] === 'reglages') return await viewSettings();
       if (parts[0] === 'livre' && parts[1]) {
         const id = parts[1];
+        if (parts[2] === 'verifier') return await viewCheck(id);
         if (parts[2] === 'pages') return await viewPages(id, parts[3]);
         const n = Number(parts[3]) || 1;
         return await [viewStep1, viewStep2, viewStep3, viewStep4, viewPages, viewStep6][Math.min(6, Math.max(1, n)) - 1](id);

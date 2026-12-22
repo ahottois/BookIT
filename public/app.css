@@ -197,3 +197,9 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .asset-card input { padding: 8px 10px; font-size: .95rem; }
 .asset-card .row { display: flex; gap: 6px; flex-wrap: wrap; }
 .asset-card .row button { min-height: 40px; padding: 4px 10px; font-size: .85rem; }
+.check-pill { margin-left: auto; background: #eef5f9; }
+.check-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.diff { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 10px 0; }
+.diff > div { background: #faf6f0; border-radius: 12px; padding: 10px 14px; }
+.diff > div:last-child { background: #eef7f0; }
+.diff p { margin: 4px 0 0; }

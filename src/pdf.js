@@ -108,4 +108,23 @@ function buildPdf(bookId, out) {
   doc.end();
 }
 
-module.exports = { buildPdf };
+// Taille de police à laquelle chaque texte de page sera imprimé (pour la vérification de mise en page).
+function measurePageTexts(texts) {
+  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 0, autoFirstPage: false });
+  doc.registerFont('texte', FONT);
+  doc.addPage();
+  const pw = W - 2 * M;
+  const ph = pw / CANVAS_RATIO;
+  const textTop = M + ph + 14;
+  const textH = H - M - 14 - textTop;
+  const sizes = texts.map((t) => (t && t.trim() ? fitText(doc, t.trim(), 'texte', 22, 10, pw - 40, textH) : null));
+  const overflow = texts.map((t, i) => {
+    if (!sizes[i]) return false;
+    doc.font('texte').fontSize(sizes[i]);
+    return doc.heightOfString(t.trim(), { width: pw - 40, align: 'center', lineGap: sizes[i] * 0.25 }) > textH + 1;
+  });
+  doc.end();
+  return texts.map((_, i) => ({ size: sizes[i], overflow: overflow[i] }));
+}
+
+module.exports = { buildPdf, measurePageTexts };

@@ -1,0 +1,115 @@
+'use strict';
+// « Vérifier mon livre » : vérifications gratuites + relecture du texte par l'IA (texte seul, un seul appel, mis en cache).
+const crypto = require('node:crypto');
+const { getBook, listPages, getSetting, setSetting } = require('./db');
+const { measurePageTexts } = require('./pdf');
+const ai = require('./ai');
+
+const TEXT_MODEL = process.env.BOOKIT_TEXT_MODEL || 'gemini-3.1-flash-lite';
+const BASE = process.env.BOOKIT_GEMINI_BASE || 'https://generativelanguage.googleapis.com';
+const MAX_WORDS = { '2 à 4 ans': 25, '4 à 6 ans': 45, '6 à 8 ans': 70 };
+
+const words = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
+
+// Vérifications gratuites, faites sur le serveur sans aucune IA.
+function freeChecks(bookId) {
+  const book = getBook(bookId);
+  const all = listPages(bookId);
+  const pages = all.filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
+  const cover = all.find((p) => p.kind === 'cover');
+  const out = [];
+  const add = (page, level, msg) => out.push({ page, level, msg });
+  if (!book.title) add(null, 'warn', 'Le livre n\'a pas encore de titre (étape 6).');
+  if (!book.author) add(null, 'info', 'Votre nom n\'est pas encore indiqué : il apparaîtra sur la couverture.');
+  if (!cover || !cover.hasDrawing) add(null, 'warn', 'La couverture n\'a pas encore de dessin.');
+  if (!pages.length) { add(null, 'warn', 'Le livre n\'a pas encore de pages (étape 4).'); return out; }
+  const limit = MAX_WORDS[book.age] || 60;
+  const measures = measurePageTexts(pages.map((p) => p.text));
+  pages.forEach((p, i) => {
+    const n = i + 1;
+    const w = words(p.text);
+    if (!w) add(n, 'warn', 'Cette page n\'a pas encore de texte.');
+    if (!p.hasDrawing) add(n, 'warn', 'Cette page n\'a pas encore d\'illustration.');
+    if (w > limit) add(n, 'info', `${w} mots : c'est beaucoup pour des enfants de ${book.age || 'cet âge'} (idéalement moins de ${limit}). On peut couper la page en deux.`);
+    const m = measures[i];
+    if (m.overflow) add(n, 'warn', 'Le texte est trop long pour tenir sous l\'image : la fin sera coupée à l\'impression.');
+    else if (m.size && m.size < 14) add(n, 'info', `Le texte sera imprimé assez petit (${m.size} points). Un texte plus court sera plus facile à lire pour un enfant.`);
+    if (/ {2,}/.test(p.text)) add(n, 'info', 'Il y a des doubles espaces dans le texte.');
+    if (p.text.trim() && !/[.!?…»"]$/.test(p.text.trim())) add(n, 'info', 'La dernière phrase n\'a pas de point final.');
+  });
+  // Pages qui se suivent avec le même début (répétition involontaire ?)
+  for (let i = 1; i < pages.length; i++) {
+    const a = pages[i - 1].text.trim().split(/\s+/).slice(0, 3).join(' ').toLowerCase();
+    const b = pages[i].text.trim().split(/\s+/).slice(0, 3).join(' ').toLowerCase();
+    if (a && a === b && a.split(' ').length === 3) add(i + 1, 'info', `Cette page commence comme la précédente (« ${pages[i].text.trim().split(/\s+/).slice(0, 3).join(' ')}… »). C'est voulu ?`);
+  }
+  if (pages.length % 2 === 1) add(null, 'info', `Le livre a ${pages.length} pages : un nombre pair est plus pratique si vous imprimez en recto-verso.`);
+  return out;
+}
+
+function buildReviewPrompt(book, pages) {
+  return [
+    'Tu es un relecteur bienveillant d\'albums jeunesse en français. L\'autrice est débutante : sois encourageant, précis et bref.',
+    `Âge visé : ${book.age || 'non précisé'}. Héros : ${book.heroName || 'non précisé'}.`,
+    'Pour chaque page qui en a besoin :',
+    '- "corrected" : le texte avec UNIQUEMENT les fautes d\'orthographe, de grammaire, de conjugaison et de ponctuation corrigées. Garde ses mots, son style et sa longueur. Ne mets "corrected" que s\'il y a au moins une faute.',
+    '- "notes" : au plus 2 conseils courts (phrase trop longue pour l\'âge, mot difficile, répétition, incohérence avec les autres pages).',
+    'N\'inclus pas les pages qui sont déjà bien.',
+    '"general" : au plus 3 remarques courtes sur l\'histoire dans son ensemble (cohérence, rythme, fin), dont au moins une chose positive.',
+    'Réponds uniquement en JSON : {"pages":[{"page":1,"corrected":"...","notes":["..."]}],"general":["..."]}',
+    '',
+    ...pages.map((p, i) => `Page ${i + 1} : ${p.text.trim() || '(vide)'}`),
+  ].join('\n');
+}
+
+async function aiReview(bookId) {
+  const key = ai.cfg.apiKey;
+  if (!key) throw Object.assign(new Error('La relecture par l\'IA demande une clé Gemini (⚙️ Réglages).'), { status: 400 });
+  const book = getBook(bookId);
+  const pages = listPages(bookId).filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
+  if (!pages.some((p) => p.text.trim())) throw Object.assign(new Error('Écrivez d\'abord le texte de quelques pages.'), { status: 400 });
+  const prompt = buildReviewPrompt(book, pages);
+  // Même texte = même réponse : on ne repaie jamais une relecture déjà faite.
+  const hash = crypto.createHash('sha256').update(TEXT_MODEL + '\n' + prompt).digest('hex').slice(0, 32);
+  const cached = getSetting(`review:${bookId}`);
+  if (cached) {
+    try { const c = JSON.parse(cached); if (c.hash === hash) return { ...c.result, cached: true }; } catch { /* on refait */ }
+  }
+  const res = await fetch(`${BASE}/v1beta/models/${encodeURIComponent(TEXT_MODEL)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 4000 },
+    }),
+    signal: AbortSignal.timeout(60000),
+  }).catch(() => null);
+  if (!res) throw Object.assign(new Error('Google ne répond pas. Réessayez dans un moment.'), { status: 502 });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error('[relecture] erreur', res.status, JSON.stringify(data).slice(0, 400));
+    throw Object.assign(new Error('La relecture n\'a pas pu se faire. Réessayez dans un moment.'), { status: 502 });
+  }
+  const text = ((data.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  let parsed;
+  try { parsed = JSON.parse(text.replace(/^```json\s*|```\s*$/g, '')); } catch {
+    console.error('[relecture] réponse illisible', text.slice(0, 300));
+    throw Object.assign(new Error('La réponse de l\'IA était illisible. Réessayez.'), { status: 502 });
+  }
+  const result = {
+    pages: (Array.isArray(parsed.pages) ? parsed.pages : []).map((p) => {
+      const n = Number(p.page);
+      const orig = pages[n - 1];
+      if (!orig) return null;
+      const corrected = typeof p.corrected === 'string' && p.corrected.trim() && p.corrected.trim() !== orig.text.trim() ? p.corrected.trim().slice(0, 2000) : null;
+      const notes = (Array.isArray(p.notes) ? p.notes : []).filter((x) => typeof x === 'string').slice(0, 2).map((x) => x.slice(0, 300));
+      if (!corrected && !notes.length) return null;
+      return { page: n, pageId: orig.id, original: orig.text, corrected, notes };
+    }).filter(Boolean),
+    general: (Array.isArray(parsed.general) ? parsed.general : []).filter((x) => typeof x === 'string').slice(0, 3).map((x) => x.slice(0, 400)),
+  };
+  setSetting(`review:${bookId}`, JSON.stringify({ hash, result }));
+  return { ...result, cached: false };
+}
+
+module.exports = { freeChecks, aiReview, buildReviewPrompt };

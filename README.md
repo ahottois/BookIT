@@ -111,6 +111,14 @@ Il faut un PC avec une carte graphique NVIDIA (8 Go de mémoire vidéo ou plus c
 Sur ce PC, installez Stable Diffusion WebUI Forge et lancez-le avec les options `--api --listen`.
 Puis, dans BookIt, ⚙️ Réglages, indiquez son adresse (par exemple `http://192.168.2.50:7860`).
 
+## Vérifier mon livre
+
+Le bouton « 🔍 Vérifier mon livre » (en haut des étapes) liste gratuitement ce qu'il reste à faire :
+pages sans texte ou sans dessin, textes trop longs pour l'âge ou trop petits à l'impression, titre, couverture…
+Avec une clé Gemini, « Faire relire le texte par l'IA » corrige les fautes et donne quelques conseils.
+Seul le texte est envoyé, en un seul appel (moins d'un centime) ; si le texte n'a pas changé, le résultat
+précédent est réutilisé gratuitement.
+
 ## Imprimer le livre
 
 Dans BookIt, étape 6, touchez « Télécharger le PDF ». À l'impression, choisissez :

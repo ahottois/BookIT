@@ -203,7 +203,7 @@
 
   // ======================================================================
   function open(opts) {
-    const { pageId, title, note, heroPageId, onClose, onSaved } = opts;
+    const { pageId, title, note, heroPageId, onClose, onSaved, startImport } = opts;
     const state = {
       tool: 'crayon', color: PALETTE[0], size: 1, layer: 'lines', shape: 'etoile',
       undo: [], redo: [], dirty: new Set(), saving: false, closed: false,
@@ -494,6 +494,185 @@
       root.remove();
       if (onClose) onClose();
     }
+
+    // ----- Fenêtre (modale) simple -----
+    function modal(...content) {
+      const bg = h('div', { class: 'modal-bg' });
+      const card = h('div', { class: 'modal' }, ...content);
+      bg.append(card);
+      root.append(bg);
+      return { close: () => bg.remove(), card };
+    }
+
+    // ----- Importer une photo ou un scan d'un dessin -----
+    const fileInput = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: onFile });
+    root.append(fileInput);
+
+    // Image ajustée à la page, fond blanc, éclairage égalisé (le papier devient bien blanc).
+    function prepareImport(bitmap) {
+      const s = Math.min(W / bitmap.width, H / bitmap.height);
+      const dw = Math.max(1, Math.round(bitmap.width * s)), dh = Math.max(1, Math.round(bitmap.height * s));
+      // 1. La photo seule, à sa taille finale.
+      const ph = document.createElement('canvas'); ph.width = dw; ph.height = dh;
+      const px = ph.getContext('2d', { willReadFrequently: true });
+      px.drawImage(bitmap, 0, 0, dw, dh);
+      // 2. Couleur du papier estimée sur une image très réduite, en gardant le plus clair du voisinage (on retire l'encre).
+      const SW = 48, SH = Math.max(8, Math.round((48 * dh) / dw));
+      const small = document.createElement('canvas'); small.width = SW; small.height = SH;
+      const sx = small.getContext('2d', { willReadFrequently: true }); sx.imageSmoothingQuality = 'high'; sx.drawImage(ph, 0, 0, SW, SH);
+      const sd = sx.getImageData(0, 0, SW, SH); const bright = new Uint8ClampedArray(sd.data);
+      for (let y = 0; y < SH; y++) for (let xx = 0; xx < SW; xx++) for (let ch = 0; ch < 3; ch++) {
+        let m = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const yy = Math.min(SH - 1, Math.max(0, y + dy)), x2 = Math.min(SW - 1, Math.max(0, xx + dx));
+          m = Math.max(m, sd.data[(yy * SW + x2) * 4 + ch]);
+        }
+        bright[(y * SW + xx) * 4 + ch] = m;
+      }
+      sd.data.set(bright); sx.putImageData(sd, 0, 0);
+      const bgc = document.createElement('canvas'); bgc.width = dw; bgc.height = dh;
+      const bx = bgc.getContext('2d', { willReadFrequently: true }); bx.imageSmoothingQuality = 'high'; bx.drawImage(small, 0, 0, dw, dh);
+      // 3. Égalisation : le papier devient blanc partout, même avec une ombre.
+      const img = px.getImageData(0, 0, dw, dh), bgd = bx.getImageData(0, 0, dw, dh).data, d = img.data;
+      for (let i = 0; i < d.length; i += 4) for (let ch = 0; ch < 3; ch++) d[i + ch] = Math.min(255, (d[i + ch] / Math.max(40, bgd[i + ch])) * 255);
+      px.putImageData(img, 0, 0);
+      // 4. Placée au centre d'une page blanche.
+      const c = mk(); const x = c.getContext('2d', { willReadFrequently: true });
+      x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+      x.drawImage(ph, Math.round((W - dw) / 2), Math.round((H - dh) / 2));
+      return x.getImageData(0, 0, W, H);
+    }
+    function toLines(img) {
+      const out = new ImageData(W, H), d = img.data, o = out.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const g = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+        const a = Math.max(0, Math.min(255, ((200 - g) / 110) * 255)); // sombre = trait
+        o[i] = 47; o[i + 1] = 42; o[i + 2] = 38; o[i + 3] = a;
+      }
+      return out;
+    }
+    function toColors(img) {
+      const d = img.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const g = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2];
+        // Le papier (presque blanc) devient transparent.
+        d[i + 3] = g > 238 && Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) < 18 ? 0 : 255;
+      }
+      return img;
+    }
+    async function onFile() {
+      const file = fileInput.files[0]; fileInput.value = '';
+      if (!file) return;
+      let bitmap;
+      try { bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+      catch { alertBox('Cette image ne peut pas être ouverte. Essayez une photo en JPG ou PNG.'); return; }
+      const prepared = prepareImport(bitmap);
+      const prev = (imgData) => { const c = mk(); c.className = 'modal-preview'; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, W, H); const t = mk(); t.getContext('2d').putImageData(imgData, 0, 0); x.drawImage(t, 0, 0); return c; };
+      const linesData = toLines(prepared);
+      const colorsData = toColors(new ImageData(new Uint8ClampedArray(prepared.data), W, H));
+      const m = modal(
+        h('h2', {}, '📷 Comment garder votre dessin ?'),
+        h('div', { class: 'modal-choices' },
+          h('button', { class: 'modal-choice', onclick: () => { apply('lines'); m.close(); } },
+            prev(linesData), h('b', {}, 'Seulement les traits'), h('span', {}, 'Idéal pour un dessin au crayon : vous pourrez le colorier ici.')),
+          h('button', { class: 'modal-choice', onclick: () => { apply('colors'); m.close(); } },
+            prev(colorsData), h('b', {}, 'Le dessin en couleurs'), h('span', {}, 'Pour un dessin déjà colorié : il est gardé tel quel, papier blanchi.'))),
+        h('button', { class: 'btn-ghost', onclick: () => m.close() }, 'Annuler'));
+      async function apply(mode) {
+        await pushUndo(snapshot('lines')); await pushUndo(snapshot('colors'));
+        const t = mk();
+        if (mode === 'lines') {
+          t.getContext('2d').putImageData(linesData, 0, 0);
+          ctx.lines.clearRect(0, 0, W, H); ctx.lines.drawImage(t, 0, 0);
+          setLayer('colors'); setTool('pinceau');
+        } else {
+          t.getContext('2d').putImageData(colorsData, 0, 0);
+          ctx.colors.clearRect(0, 0, W, H); ctx.colors.drawImage(t, 0, 0);
+          ctx.lines.clearRect(0, 0, W, H);
+        }
+        markDirty('lines'); markDirty('colors');
+        flash('Dessin importé ! Vous pouvez le retoucher, ou revenir en arrière avec « Annuler ».');
+      }
+    }
+    function alertBox(msg) { const m = modal(h('p', {}, msg), h('button', { class: 'btn-main', onclick: () => m.close() }, 'D\'accord')); }
+    function flash(msg) { status.textContent = msg; status.classList.add('ok'); }
+
+    // ----- Embellir avec l'IA -----
+    function flatten() {
+      const c = mk(); const x = c.getContext('2d');
+      x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+      x.drawImage(cv.colors, 0, 0); x.drawImage(cv.lines, 0, 0);
+      return c;
+    }
+    function isEmpty() {
+      for (const l of ['lines', 'colors']) {
+        const d = ctx[l].getImageData(0, 0, W, H).data;
+        for (let i = 3; i < d.length; i += 64) if (d[i] > 0) return false;
+      }
+      return true;
+    }
+    const STYLE_CHOICES = [
+      ['aquarelle', '🎨 Aquarelle douce'], ['crayons', '🖍️ Crayons de couleur'], ['fidele', '✏️ Fidèle à mon trait'],
+    ];
+    let aiProviders = [];
+    async function embellish() {
+      if (isEmpty()) { alertBox('Dessinez ou importez d\'abord un dessin, puis l\'IA pourra l\'embellir.'); return; }
+      let style = 'aquarelle';
+      let provider = aiProviders[0];
+      const PROVIDERS = { local: ['🏠 Gratuit', 'IA de la maison, plus lente'], gemini: ['☁️ Payant', 'Google Gemini, environ 5 centimes, meilleur résultat'] };
+      const provBtns = aiProviders.map((k) => h('button', { class: `chip${k === provider ? ' on' : ''}`, onclick: () => { provider = k; provBtns.forEach((b, i) => b.classList.toggle('on', aiProviders[i] === k)); } }, h('b', {}, PROVIDERS[k][0]), ' · ', PROVIDERS[k][1]));
+      const original = flatten();
+      original.className = 'modal-preview';
+      const result = h('div', { class: 'modal-preview ai-wait' }, 'La proposition apparaîtra ici');
+      const info = h('p', { class: 'muted', style: 'margin:8px 0 0' }, '');
+      const styleBtns = STYLE_CHOICES.map(([k, label]) => h('button', { class: `chip${k === style ? ' on' : ''}`, onclick: () => { style = k; styleBtns.forEach((b, i) => b.classList.toggle('on', STYLE_CHOICES[i][0] === k)); } }, label));
+      const goBtn = h('button', { class: 'btn-main', onclick: run }, '✨ Embellir');
+      const keepBtn = h('button', { class: 'btn-main', style: 'display:none', onclick: keep }, '👍 Garder cette version');
+      const m = modal(
+        h('h2', {}, '✨ Embellir avec l\'IA'),
+        h('p', { class: 'muted' }, 'L\'IA redessine votre dessin de façon plus soignée, en gardant vos personnages et vos idées. Votre dessin reste sauvegardé : rien n\'est remplacé sans votre accord.'),
+        aiProviders.length > 1 ? h('div', {}, h('b', {}, 'Quelle IA ?'), h('div', { class: 'chips' }, provBtns)) : null,
+        h('b', {}, 'Quel style ?'), h('div', { class: 'chips' }, styleBtns),
+        h('div', { class: 'modal-choices' }, h('div', {}, h('b', {}, 'Votre dessin'), original), h('div', {}, h('b', {}, 'Proposition de l\'IA'), result)),
+        info,
+        h('div', { class: 'nav-row' }, h('button', { class: 'btn-ghost', onclick: () => m.close() }, 'Fermer'), h('div', { style: 'display:flex;gap:10px' }, goBtn, keepBtn)));
+      let proposal = null;
+      async function run() {
+        goBtn.disabled = true; keepBtn.style.display = 'none';
+        result.className = 'modal-preview ai-wait'; result.replaceChildren(provider === 'local' ? '⏳ L\'IA de la maison dessine… (cela peut prendre une ou deux minutes)' : '⏳ L\'IA dessine… (environ 20 secondes)');
+        try {
+          const res = await fetch('/api/ai/embellish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pageId, style, provider, image: original.toDataURL('image/png') }) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Erreur');
+          proposal = await loadImage(data.image);
+          if (!proposal) throw new Error('Image illisible.');
+          result.className = 'modal-preview-wrap'; proposal.className = 'modal-preview'; result.replaceChildren(proposal);
+          keepBtn.style.display = ''; goBtn.textContent = '🔄 Une autre proposition';
+          info.textContent = provider === 'gemini' && data.remaining != null ? `Essais payants restants aujourd'hui : ${data.remaining}` : '';
+        } catch (e) {
+          result.className = 'modal-preview ai-wait'; result.replaceChildren('😕 ' + e.message);
+        } finally { goBtn.disabled = false; }
+      }
+      async function keep() {
+        if (!proposal) return;
+        await pushUndo(snapshot('lines')); await pushUndo(snapshot('colors'));
+        ctx.lines.clearRect(0, 0, W, H);
+        ctx.colors.clearRect(0, 0, W, H);
+        const s = Math.min(W / proposal.naturalWidth, H / proposal.naturalHeight);
+        const dw = proposal.naturalWidth * s, dh = proposal.naturalHeight * s;
+        ctx.colors.fillStyle = '#fff'; ctx.colors.fillRect(0, 0, W, H);
+        ctx.colors.drawImage(proposal, (W - dw) / 2, (H - dh) / 2, dw, dh);
+        markDirty('lines'); markDirty('colors');
+        m.close();
+        flash('Nouvelle version gardée ! « Annuler » ramène votre dessin d\'origine.');
+      }
+    }
+    fetch('/api/config').then((r) => r.json()).then((c) => {
+      aiProviders = c.aiProviders || [];
+      if (c.ai) top.insertBefore(h('button', { class: 'btn-small ai-btn', onclick: embellish }, '✨ Embellir avec l\'IA'), undoBtn);
+    }).catch(() => {});
+    top.insertBefore(h('button', { class: 'btn-small', onclick: () => fileInput.click() }, '📷 Importer un dessin'), undoBtn);
+    if (startImport) fileInput.click();
 
     // Chargement du dessin existant
     (async () => {

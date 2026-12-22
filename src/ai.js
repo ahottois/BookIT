@@ -1,0 +1,126 @@
+'use strict';
+// Embellissement d'un dessin par l'IA (Google Gemini, « Nano Banana »).
+// Actif seulement si GEMINI_API_KEY est défini dans le fichier .env.
+
+const API_KEY = process.env.GEMINI_API_KEY || '';
+const MODEL = process.env.BOOKIT_AI_MODEL || 'gemini-nano-banana-2.1';
+const BASE = process.env.BOOKIT_GEMINI_BASE || 'https://generativelanguage.googleapis.com';
+const DAILY_LIMIT = Number(process.env.BOOKIT_AI_DAILY_LIMIT || 30);
+
+const STYLES = {
+  aquarelle: 'soft watercolor and gouache coloring with gentle textures, warm and cozy palette',
+  crayons: 'colored pencil illustration with visible soft pencil strokes, bright and friendly',
+  fidele: 'stay very close to the original lines and colors, only cleaning the lines and evening out the coloring',
+};
+
+// IA locale (gratuite) : un serveur compatible Stable Diffusion WebUI / Forge (API /sdapi/v1/img2img),
+// sur ce serveur ou sur un autre PC de la maison équipé d'une carte graphique.
+const LOCAL_URL = (process.env.BOOKIT_LOCAL_AI_URL || '').replace(/\/+$/, '');
+const LOCAL_STRENGTH = { aquarelle: 0.55, crayons: 0.55, fidele: 0.35 };
+const LOCAL_STYLE_WORDS = {
+  aquarelle: 'soft watercolor, gouache, warm cozy colors',
+  crayons: 'colored pencil drawing, soft pencil strokes, bright friendly colors',
+  fidele: 'clean lines, even flat colors',
+};
+
+let day = '';
+let used = 0;
+
+function providers() {
+  const list = [];
+  if (LOCAL_URL) list.push('local');
+  if (API_KEY) list.push('gemini');
+  return list;
+}
+function enabled() { return providers().length > 0; }
+function remaining() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== day) { day = today; used = 0; }
+  return Math.max(0, DAILY_LIMIT - used);
+}
+
+function buildPrompt({ style, kind, heroName, heroDesc, age, note }) {
+  const lines = [
+    'This is a hand-drawn illustration made by a beginner for her own children\'s picture book.',
+    'Redraw it as a polished, professional children\'s book illustration.',
+    'Keep exactly the same characters, composition, poses, proportions, colors and charm,',
+    'so the artist clearly recognizes her own drawing. Do not add new characters or objects.',
+    `Style: ${STYLES[style] || STYLES.aquarelle}.`,
+    'Clean confident outlines, white or very simple light background around the subject.',
+    'Absolutely no text, letters, signature or watermark in the image.',
+  ];
+  if (age) lines.push(`The book is for children aged ${age.replace('à', 'to').replace('ans', 'years')}.`);
+  if (kind === 'hero' && (heroName || heroDesc)) {
+    lines.push(`The drawing shows the hero of the book${heroName ? `, named ${heroName}` : ''}.`);
+    if (heroDesc) lines.push(`Description by the author (in French): "${heroDesc}".`);
+  } else if (note) {
+    lines.push(`What happens on this page (in French): "${note.slice(0, 400)}".`);
+  }
+  return lines.join(' ');
+}
+
+async function embellishLocal({ pngBase64, style, kind, heroDesc }) {
+  const prompt = [
+    'children\'s picture book illustration, professional, polished, clean outlines, white background',
+    LOCAL_STYLE_WORDS[style] || LOCAL_STYLE_WORDS.aquarelle,
+    kind === 'hero' && heroDesc ? `character: ${heroDesc}` : '',
+  ].filter(Boolean).join(', ');
+  let res;
+  try {
+    res = await fetch(`${LOCAL_URL}/sdapi/v1/img2img`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        init_images: [pngBase64], prompt,
+        negative_prompt: 'text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry',
+        denoising_strength: LOCAL_STRENGTH[style] || 0.5, steps: 28, cfg_scale: 6,
+        width: 1024, height: 576, sampler_name: 'DPM++ 2M', batch_size: 1,
+      }),
+      signal: AbortSignal.timeout(600000),
+    });
+  } catch (e) {
+    console.error('[ia locale] injoignable', e.message);
+    throw Object.assign(new Error('L\'IA de la maison ne répond pas. Le PC qui la fait tourner est-il allumé ?'), { status: 502 });
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.images || !data.images[0]) {
+    console.error('[ia locale] erreur', res.status, JSON.stringify(data).slice(0, 300));
+    throw Object.assign(new Error('L\'IA de la maison n\'a pas pu traiter le dessin.'), { status: 502 });
+  }
+  return { mime: 'image/png', data: data.images[0].replace(/^data:image\/\w+;base64,/, '') };
+}
+
+async function embellish({ pngBase64, provider, ...ctx }) {
+  if (provider === 'local' || (!provider && LOCAL_URL && !API_KEY)) {
+    if (!LOCAL_URL) throw Object.assign(new Error('L\'IA de la maison n\'est pas installée.'), { status: 400 });
+    return embellishLocal({ pngBase64, ...ctx });
+  }
+  if (!API_KEY) throw Object.assign(new Error('L\'IA n\'est pas activée sur ce serveur.'), { status: 400 });
+  if (remaining() <= 0) throw Object.assign(new Error('La limite d\'essais pour aujourd\'hui est atteinte. On réessaie demain !'), { status: 429 });
+  used++;
+  const url = `${BASE}/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`;
+  const body = {
+    contents: [{ parts: [{ text: buildPrompt(ctx) }, { inline_data: { mime_type: 'image/png', data: pngBase64 } }] }],
+    generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
+  };
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(120000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error('[ia] erreur', res.status, JSON.stringify(data).slice(0, 500));
+    throw Object.assign(new Error('L\'IA n\'a pas pu traiter le dessin. Réessayez dans un moment.'), { status: 502 });
+  }
+  const parts = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts) || [];
+  const img = parts.map((p) => p.inlineData || p.inline_data).find((d) => d && d.data);
+  if (!img) {
+    console.error('[ia] pas d\'image dans la réponse', JSON.stringify(data).slice(0, 500));
+    throw Object.assign(new Error('L\'IA n\'a pas renvoyé d\'image. Essayez un autre style ou réessayez.'), { status: 502 });
+  }
+  return { mime: img.mimeType || img.mime_type || 'image/png', data: img.data, remaining: remaining() };
+}
+
+module.exports = { enabled, providers, remaining, embellish, buildPrompt, STYLES };

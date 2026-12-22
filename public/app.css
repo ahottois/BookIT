@@ -176,3 +176,14 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .shape-btn.on { background: #ffe2d4; box-shadow: 0 0 0 3px var(--accent); }
 .custom-color { width: 46px; height: 46px; padding: 0; border: none; background: none; flex: 0 0 auto; }
 @media (max-width: 1000px) { .draw-side { width: 160px; } .tool { width: 70px; } }
+
+/* Fenêtres de l'atelier (import, IA) */
+.modal-bg { position: absolute; inset: 0; background: rgba(40, 30, 20, .45); display: flex; align-items: center; justify-content: center; z-index: 60; padding: 20px; }
+.modal { background: #fff; border-radius: 22px; padding: 24px; max-width: 980px; width: 100%; max-height: 100%; overflow-y: auto; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+.modal-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin: 14px 0; }
+.modal-choice { flex-direction: column; align-items: stretch; text-align: left; gap: 6px; padding: 12px; background: #f8f3ec; border: 3px solid transparent; height: auto; }
+.modal-choice:hover { border-color: var(--accent); }
+.modal-choice span { font-size: .9rem; color: var(--soft); }
+.modal-preview { width: 100%; aspect-ratio: 1600/880; height: auto; border: 2px solid var(--line); border-radius: 12px; background: #fff; display: block; object-fit: contain; }
+.ai-wait { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--soft); padding: 14px; }
+.ai-btn { background: linear-gradient(135deg, #ffe1f0, #e4deff); font-weight: 700; }

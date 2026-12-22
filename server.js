@@ -6,6 +6,7 @@ const store = require('./src/db');
 const auth = require('./src/auth');
 const { buildPdf } = require('./src/pdf');
 const { scheduleBackups, runBackup } = require('./src/backup');
+const ai = require('./src/ai');
 
 if (!process.env.BOOKIT_PASSWORD) {
   console.error('Erreur : définissez le mot de passe dans BOOKIT_PASSWORD (fichier .env).');
@@ -21,7 +22,7 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'no-referrer');
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use((req, res, next) => (req.path === '/api/ai/embellish' ? next() : express.json({ limit: '1mb' })(req, res, next)));
 
 // Fichiers de l'interface et police.
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
@@ -50,6 +51,27 @@ const pageOr404 = (req, res) => {
   if (!page) res.status(404).json({ error: 'Page introuvable.' });
   return page;
 };
+
+api.get('/config', (req, res) => res.json({ ai: ai.enabled(), aiProviders: ai.providers(), aiRemaining: ai.remaining() }));
+
+// Embellir un dessin avec l'IA : reçoit le dessin aplati, renvoie une proposition (rien n'est remplacé ici).
+api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
+  const { pageId, image, style, provider } = req.body || {};
+  const page = store.getPage(pageId);
+  if (!page) return res.status(404).json({ error: 'Page introuvable.' });
+  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(image || '');
+  if (!m) return res.status(400).json({ error: 'Image invalide.' });
+  const book = store.getBook(page.bookId);
+  try {
+    const out = await ai.embellish({
+      pngBase64: m[1], style, provider, kind: page.kind, heroName: book.heroName, heroDesc: book.heroDesc, age: book.age,
+      note: [page.text, page.imageDesc].filter(Boolean).join(' '),
+    });
+    res.json({ image: `data:${out.mime};base64,${out.data}`, remaining: out.remaining === undefined ? null : out.remaining });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
 
 api.get('/books', (req, res) => res.json(store.listBooks()));
 api.post('/books', (req, res) => res.json(store.createBook()));

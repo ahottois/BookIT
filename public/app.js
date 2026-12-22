@@ -213,6 +213,8 @@
   async function viewStep2(id) {
     const { book, pages } = await loadBook(id);
     const hero = pages.find((p) => p.kind === 'hero');
+    const cfg = await api('/config');
+    const aiHint = cfg.ai ? h('p', { class: 'hint', style: 'margin-top:10px' }, '✨ Dans l\'atelier, le bouton « Embellir avec l\'IA » propose une version plus soignée de votre dessin.') : null;
     stepPage(book, 2, '🦊', 'Votre héros',
       'Le héros, c\'est celui que l\'enfant va suivre et aimer tout au long du livre.',
       h('div', { class: 'two-col' },
@@ -227,10 +229,13 @@
           h('label', {}, 'À quoi ressemble-t-il ?'),
           bookField(book, 'heroDesc', { textarea: true, rows: 3, placeholder: 'Un petit hérisson tout rond, avec une écharpe rouge trop longue.' }),
           h('label', {}, 'Dessinez votre héros'),
-          h('p', { class: 'hint' }, 'Ce dessin restera à côté de vous pour le redessiner pareil sur chaque page.'),
+          h('p', { class: 'hint' }, 'Dessinez-le ici, ou importez la photo d\'un dessin fait sur papier. Ce dessin restera à côté de vous pour le redessiner pareil sur chaque page.'),
           thumb(hero, 'Pas encore de dessin'),
           h('div', { style: 'height:10px' }),
-          h('button', { class: 'btn-main', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id)) }, '🎨 Dessiner mon héros'))),
+          h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
+            h('button', { class: 'btn-main', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id)) }, hero.hasDrawing ? '🎨 Retoucher mon héros' : '🎨 Dessiner mon héros'),
+            h('button', { onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id), true) }, '📷 Importer un dessin')),
+          aiHint)),
       example('Exemple :', 'Pico est un petit hérisson qui adore compter les étoiles. Mais il a peur de tout ce qui est nouveau.'),
       navRow(book, 2));
   }
@@ -424,8 +429,8 @@
     setTimeout(refreshPreview, 300);
   }
 
-  function openDraw(page, title, note, heroPageId, after) {
-    window.DrawStudio.open({ pageId: page.id, title, note, heroPageId, onClose: after });
+  function openDraw(page, title, note, heroPageId, after, startImport) {
+    window.DrawStudio.open({ pageId: page.id, title, note, heroPageId, onClose: after, startImport });
   }
 
   // ---------- Navigation ----------

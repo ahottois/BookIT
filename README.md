@@ -82,6 +82,33 @@ sudo chown -R 1000:1000 donnees
 sudo docker compose up -d
 ```
 
+## Embellir les dessins avec l'IA (facultatif)
+
+Dans l'atelier de dessin, le bouton « ✨ Embellir avec l'IA » propose une version plus soignée du dessin.
+Le dessin d'origine n'est jamais remplacé sans accord, et « Annuler » le ramène.
+Deux IA peuvent être branchées, et votre maman choisit à chaque fois laquelle utiliser.
+
+### Payant : Google Gemini (meilleur résultat)
+
+Compter environ 3 à 7 centimes par essai. Le dessin est envoyé à Google pour être traité.
+En offre payante, Google ne s'en sert pas pour entraîner ses modèles.
+
+1. Allez sur https://aistudio.google.com/apikey et connectez-vous avec un compte Google.
+2. Cliquez sur « Create API key », puis activez la facturation quand on vous le propose (la génération d'images n'est pas gratuite).
+3. Conseil : dans Google Cloud, réglez une alerte de budget (par exemple 5 € par mois).
+4. Sur le serveur, ouvrez le fichier `.env` (`sudo nano /opt/bookit/.env`) et collez la clé :
+   `GEMINI_API_KEY=votre-clé`
+5. Relancez BookIt : `sudo docker compose up -d`
+
+`BOOKIT_AI_DAILY_LIMIT` (30 par défaut) limite le nombre d'essais payants par jour.
+
+### Gratuit : une IA dans la maison
+
+Il faut un PC avec une carte graphique NVIDIA (8 Go de mémoire vidéo ou plus conseillés).
+Sur ce PC, installez Stable Diffusion WebUI Forge, lancez-le avec les options `--api --listen`,
+puis indiquez son adresse dans `.env` :
+`BOOKIT_LOCAL_AI_URL=http://ADRESSE-DU-PC:7860`, et relancez BookIt.
+
 ## Imprimer le livre
 
 Dans BookIt, étape 6, touchez « Télécharger le PDF ». À l'impression, choisissez :

@@ -80,10 +80,15 @@
       : await fetch('/api/voices').then((r) => r.json()).catch(() => ({ options: [], provider: 'navigateur', voice: '' }));
     const voiceSel = h('select', { class: 'voice-sel', onchange: () => { pause(); prepareVoices(); } },
       h('option', { value: 'aucune|' }, '🔇 Sans voix'),
-      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, o.provider === 'inclus' ? 'Avec la voix' : `${o.provider === 'gemini' ? '☁️ Gemini' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
-    voiceSel.value = `${vinfo.provider}|${vinfo.voice}`;
+      ...vinfo.options.flatMap((o) => (o.voices.length ? o.voices.map((v) => h('option', { value: `${o.provider}|${v.id}` }, o.provider === 'inclus' ? 'Avec la voix' : o.provider === 'mavoix' ? '🎤 Ma voix' : `${o.provider === 'gemini' ? '☁️ Gemini' : '🏠 Maison'} · ${v.label}`)) : [h('option', { value: `${o.provider}|` }, o.label)])));
+    // « Ma voix » : proposée dès qu'au moins une page a été enregistrée.
+    let myVoice = OFFLINE ? {} : await fetch(`/api/books/${book.id}/myvoice`).then((r) => (r.ok ? r.json() : {})).catch(() => ({}));
+    const myOpt = h('option', { value: 'mavoix|' }, '🎤 Ma voix (enregistrée)');
+    if (!OFFLINE) voiceSel.insertBefore(myOpt, voiceSel.options[1] || null);
+    voiceSel.value = Object.keys(myVoice).length ? 'mavoix|' : `${vinfo.provider}|${vinfo.voice}`;
     if (voiceSel.selectedIndex < 0) voiceSel.selectedIndex = Math.min(1, voiceSel.options.length - 1);
     const recBtn = h('button', { class: 'btn-small', onclick: record }, '🎬 Enregistrer en vidéo');
+    const micBtn = OFFLINE ? null : h('button', { class: 'btn-small', onclick: () => karaoke() }, '🎤 Enregistrer ma voix');
     const webBtn = OFFLINE ? null : h('button', { class: 'btn-small', onclick: exportWeb, title: 'Un seul fichier à ouvrir dans n\'importe quel navigateur, même sans BookIt ni Internet' }, '🌐 Exporter en page web');
     const root = h('div', { class: 'anim' },
       h('div', { class: 'draw-top' },
@@ -93,7 +98,7 @@
         playBtn,
         h('button', { class: 'btn-small', onclick: () => jump(1) }, '⏭️'),
         h('label', { style: 'display:flex;gap:6px;align-items:center;margin:0;font-weight:400' }, '🔊', voiceSel),
-        recBtn, webBtn, status),
+        micBtn, recBtn, webBtn, status),
       h('div', { class: 'anim-stage' }, canvas));
     document.body.append(root);
     document.body.style.overflow = 'hidden';
@@ -136,6 +141,23 @@
       scenes.forEach((s) => { s.audio = null; s.audioUrl = null; s.dur = s.baseDur; });
       if (provider === 'aucune' || provider === 'navigateur') { status.textContent = `${inner.length} pages · prêt`; return; }
       if (!audioCtx) { audioCtx = new AudioContext(); recDest = audioCtx.createMediaStreamDestination(); }
+      if (provider === 'mavoix') {
+        let k = 0, missing = 0;
+        for (const s of scenes) {
+          k++;
+          const url = myVoice[sceneKey(s)];
+          if (!url) { if (voiceText(s)) missing++; continue; }
+          status.textContent = `🎤 Chargement de votre voix… ${k}/${scenes.length}`;
+          try {
+            const buf = await fetch(url).then((x) => x.arrayBuffer());
+            if (token !== voiceToken) return;
+            s.audio = await audioCtx.decodeAudioData(buf); s.audioUrl = url;
+            s.dur = Math.max(s.baseDur, (s.kind === 'cover' ? 0.6 : TURN) + s.audio.duration + 0.9);
+          } catch (e) { console.error(e); missing++; }
+        }
+        status.textContent = missing ? `🎤 ${missing} page${missing > 1 ? 's' : ''} pas encore enregistrée${missing > 1 ? 's' : ''} (touchez « Enregistrer ma voix »)` : '✅ Votre voix est prête';
+        return;
+      }
       if (provider === 'inclus') {
         for (let k = 0; k < scenes.length; k++) {
           const src = OFFLINE.voices[k]; if (!src) continue;
@@ -168,6 +190,7 @@
       }
       status.textContent = paid ? `✅ Voix prête (${paid} passage${paid > 1 ? 's' : ''} enregistré${paid > 1 ? 's' : ''}, réutilisé${paid > 1 ? 's' : ''} gratuitement ensuite)` : '✅ Voix prête';
     }
+    function sceneKey(s) { return s.kind === 'cover' || s.kind === 'page' ? s.pageId : s.kind; }
     function stopAudio() { if (currentSrc) { try { currentSrc.stop(); } catch { /* déjà fini */ } currentSrc = null; } if (window.speechSynthesis) window.speechSynthesis.cancel(); }
     await prepareVoices();
 
@@ -382,8 +405,111 @@
       stopAudio();
       state.i = 0; state.t = 0; state.spoken = -1;
       rec.start(1000);
-      recBtn.textContent = '⏹️ Arrêter l\'enregistrement'; status.textContent = withVoice ? '🔴 Enregistrement avec la voix… (le livre se lit en entier)' : '🔴 Enregistrement… (sans voix : choisissez une voix « Maison » ou « Gemini » pour l\'inclure)';
+      recBtn.textContent = '⏹️ Arrêter l\'enregistrement'; status.textContent = withVoice ? '🔴 Enregistrement avec la voix… (le livre se lit en entier)' : '🔴 Enregistrement… (sans voix : choisissez « Ma voix », « Maison » ou « Gemini » pour l\'inclure)';
       play();
+    }
+
+    // ----- 🎤 Karaoké : la maman lit l'histoire, page par page, et sa voix est enregistrée -----
+    async function karaoke(startAt = 0) {
+      pause(); stopAudio();
+      const list = scenes.filter((x) => voiceText(x));
+      if (!window.isSecureContext || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const cfg = await fetch('/api/config').then((r) => r.json()).catch(() => ({}));
+        const url = cfg.httpsPort ? `https://${location.hostname}:${cfg.httpsPort}/${location.hash}` : null;
+        const box = h('div', { class: 'karaoke' }, h('div', { class: 'karaoke-card' },
+          h('h2', {}, '🎤 Le micro a besoin de l\'adresse sécurisée'),
+          h('p', {}, 'Pour protéger votre vie privée, le navigateur n\'autorise le micro que sur une adresse qui commence par « https ».'),
+          url ? h('p', {}, h('a', { class: 'btn btn-main', href: url }, 'Ouvrir BookIt en https'), h('br'), h('span', { class: 'muted' }, 'La première fois, le navigateur affiche un avertissement : touchez « Paramètres avancés », puis « Continuer vers le site ». C\'est normal pour un site de la maison.'))
+            : h('p', { class: 'muted' }, 'Demandez à Lalo de relancer l\'installation de BookIt pour activer l\'adresse sécurisée.'),
+          h('button', { class: 'btn-ghost', onclick: () => box.remove() }, 'Fermer')));
+        root.append(box); return;
+      }
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) {
+        alert('Le micro n\'est pas disponible. Vérifiez qu\'un micro est branché et autorisez-le quand le navigateur le demande.'); return;
+      }
+      const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'].find((x) => window.MediaRecorder && MediaRecorder.isTypeSupported(x)) || '';
+      let i = Math.min(startAt, list.length - 1), rec = null, chunks = [], timer = null, preview = null;
+      const pic = h('canvas', { width: 800, height: 440, class: 'karaoke-pic' });
+      const words = h('div', { class: 'karaoke-text' });
+      const dots = h('div', { class: 'karaoke-dots' });
+      const info = h('div', { class: 'muted', style: 'min-height:1.4em' });
+      const meter = h('div', { class: 'karaoke-meter' }, h('div'));
+      const recB = h('button', { class: 'btn-main karaoke-rec', onclick: () => (rec ? stopRec() : startRec()) }, '⏺️ Enregistrer cette page');
+      const playB = h('button', { class: 'btn-small', onclick: listen }, '▶️ Réécouter');
+      const delB = h('button', { class: 'btn-small btn-ghost', onclick: remove }, '🗑️ Effacer');
+      const prevB = h('button', { class: 'btn-small', onclick: () => go(-1) }, '◀ Page précédente');
+      const nextB = h('button', { class: 'btn-small', onclick: () => go(1) }, 'Page suivante ▶');
+      const box = h('div', { class: 'karaoke' }, h('div', { class: 'karaoke-card' },
+        h('div', { style: 'display:flex;justify-content:space-between;align-items:center;gap:10px' },
+          h('h2', { style: 'margin:0' }, '🎤 J\'enregistre ma voix'),
+          h('button', { class: 'btn-ghost btn-small', onclick: done }, '✓ J\'ai fini')),
+        h('p', { class: 'muted', style: 'margin:4px 0 10px' }, 'Lisez le texte quand il s\'allume, mot après mot. Vous pouvez refaire une page autant de fois que vous voulez.'),
+        dots, pic, words, meter,
+        h('div', { class: 'karaoke-row' }, prevB, recB, nextB),
+        h('div', { class: 'karaoke-row' }, playB, delB), info));
+      root.append(box);
+      // Niveau du micro, pour voir que ça enregistre.
+      const actx = new AudioContext(); const an = actx.createAnalyser(); an.fftSize = 512;
+      actx.createMediaStreamSource(stream).connect(an);
+      const lvl = new Uint8Array(an.fftSize); let raf = 0;
+      (function tick() { an.getByteTimeDomainData(lvl); let m = 0; for (const v of lvl) m = Math.max(m, Math.abs(v - 128)); meter.firstChild.style.width = `${Math.min(100, m * 1.6)}%`; raf = requestAnimationFrame(tick); })();
+      show();
+      function show() {
+        const s = list[i];
+        const c = pic.getContext('2d'); c.fillStyle = '#fbf6ee'; c.fillRect(0, 0, 800, 440);
+        if (s.img) { const z = Math.min(800 / s.img.width, 440 / s.img.height); c.drawImage(s.img, (800 - s.img.width * z) / 2, (440 - s.img.height * z) / 2, s.img.width * z, s.img.height * z); }
+        else { c.fillStyle = '#6d645c'; c.font = '40px Andika, sans-serif'; c.textAlign = 'center'; c.fillText(s.kind === 'cover' ? '📘 La couverture' : s.kind === 'dedication' ? '💌 La dédicace' : s.kind === 'end' ? '🌙 La fin' : `Page ${s.n}`, 400, 230); }
+        words.replaceChildren(...voiceText(s).split(/\s+/).filter(Boolean).flatMap((w) => [h('span', {}, w), ' ']));
+        dots.replaceChildren(...list.map((x, k) => h('button', { class: `karaoke-dot${k === i ? ' on' : ''}${myVoice[sceneKey(x)] ? ' ok' : ''}`, title: x.kind === 'page' ? `Page ${x.n}` : x.kind, onclick: () => { if (!rec) { i = k; show(); } } }, myVoice[sceneKey(x)] ? '✓' : x.kind === 'page' ? String(x.n) : x.kind === 'cover' ? '📘' : x.kind === 'end' ? 'Fin' : '💌')));
+        const has = !!myVoice[sceneKey(s)];
+        playB.disabled = !has; delB.disabled = !has;
+        prevB.disabled = i === 0; nextB.disabled = i === list.length - 1;
+        info.textContent = has ? '✅ Cette page est enregistrée.' : `Page ${i + 1} sur ${list.length} à enregistrer.`;
+      }
+      function go(d) { if (rec) return; stopPreview(); i = Math.max(0, Math.min(list.length - 1, i + d)); show(); }
+      async function startRec() {
+        stopPreview();
+        recB.disabled = true; prevB.disabled = nextB.disabled = true;
+        for (const n of ['3', '2', '1']) { info.textContent = `Prête ? ${n}…`; await new Promise((r) => setTimeout(r, 700)); }
+        chunks = [];
+        rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+        rec.onstop = upload;
+        rec.start();
+        recB.disabled = false; recB.textContent = '⏹️ J\'ai fini de lire cette page'; recB.classList.add('on');
+        info.textContent = '🔴 J\'enregistre… lisez le texte';
+        // Les mots s'allument à un rythme de conte ; on peut lire à son rythme, ce n'est qu'un repère.
+        const spans = [...words.querySelectorAll('span')]; let k = 0;
+        spans.forEach((sp) => sp.classList.remove('lit'));
+        timer = setInterval(() => { if (k < spans.length) spans[k++].classList.add('lit'); }, 420);
+      }
+      function stopRec() { clearInterval(timer); recB.disabled = true; rec.stop(); }
+      async function upload() {
+        const s = list[i]; const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
+        rec = null; recB.classList.remove('on'); recB.textContent = '⏺️ Enregistrer cette page';
+        info.textContent = '💾 Enregistrement…';
+        try {
+          const r = await fetch(`/api/books/${book.id}/myvoice/${sceneKey(s)}`, { method: 'PUT', headers: { 'Content-Type': type }, body: new Blob(chunks, { type }) });
+          if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur');
+          myVoice = await fetch(`/api/books/${book.id}/myvoice`).then((x) => x.json());
+          recB.disabled = false; show();
+          info.textContent = '✅ Enregistré ! Réécoutez, ou passez à la page suivante.';
+        } catch (e) { recB.disabled = false; show(); info.textContent = '😕 ' + e.message; }
+      }
+      function stopPreview() { if (preview) { preview.pause(); preview = null; } }
+      function listen() { stopPreview(); const u = myVoice[sceneKey(list[i])]; if (u) { preview = new Audio(u); preview.play(); } }
+      async function remove() {
+        await fetch(`/api/books/${book.id}/myvoice/${sceneKey(list[i])}`, { method: 'DELETE' });
+        myVoice = await fetch(`/api/books/${book.id}/myvoice`).then((x) => x.json()); show();
+      }
+      function done() {
+        if (rec) return;
+        stopPreview(); cancelAnimationFrame(raf); actx.close(); stream.getTracks().forEach((t) => t.stop());
+        box.remove();
+        voiceSel.value = 'mavoix|'; state.i = 0; state.t = 0; state.spoken = -1; draw();
+        prepareVoices();
+      }
     }
 
     // ----- Exporter en page web : un seul fichier .html, avec images, voix, police et lecteur -----
@@ -438,7 +564,7 @@
     }
     function onKey(e) {
       if (e.key === ' ') { e.preventDefault(); togglePlay(); }
-      else if (e.key === 'ArrowRight') jump(1); else if (e.key === 'ArrowLeft') jump(-1); else if (e.key === 'Escape' && !OFFLINE) close();
+      else if (root.querySelector('.karaoke')) return; else if (e.key === 'ArrowRight') jump(1); else if (e.key === 'ArrowLeft') jump(-1); else if (e.key === 'Escape' && !OFFLINE) close();
     }
     document.addEventListener('keydown', onKey);
     await document.fonts.ready;

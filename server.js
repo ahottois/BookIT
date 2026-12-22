@@ -15,6 +15,12 @@ if (!process.env.BOOKIT_PASSWORD) {
   process.exit(1);
 }
 
+const TLS_DIR = path.join(store.DATA_DIR, 'tls');
+const TLS = fs.existsSync(path.join(TLS_DIR, 'cert.pem')) && fs.existsSync(path.join(TLS_DIR, 'key.pem'))
+  ? { cert: fs.readFileSync(path.join(TLS_DIR, 'cert.pem')), key: fs.readFileSync(path.join(TLS_DIR, 'key.pem')) } : null;
+const HTTPS_PORT = Number(process.env.HTTPS_INTERNAL_PORT || 3443);
+const HTTPS_PUBLIC_PORT = Number(process.env.BOOKIT_HTTPS_PORT || 8443);
+
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', false);
@@ -25,7 +31,7 @@ app.use((req, res, next) => {
   next();
 });
 const BIG_BODY = new Set(['/api/ai/embellish', '/api/books/import']);
-app.use((req, res, next) => (BIG_BODY.has(req.path) ? next() : express.json({ limit: '1mb' })(req, res, next)));
+app.use((req, res, next) => (BIG_BODY.has(req.path) || req.path.includes('/myvoice/') ? next() : express.json({ limit: '1mb' })(req, res, next)));
 
 // Fichiers de l'interface et police.
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
@@ -55,7 +61,7 @@ const pageOr404 = (req, res) => {
   return page;
 };
 
-api.get('/config', (req, res) => res.json({ ai: ai.enabled(), aiProviders: ai.providers(), aiRemaining: ai.remaining() }));
+api.get('/config', (req, res) => res.json({ ai: ai.enabled(), aiProviders: ai.providers(), aiRemaining: ai.remaining(), httpsPort: TLS ? HTTPS_PUBLIC_PORT : null }));
 
 // Embellir un dessin avec l'IA : reçoit le dessin aplati, renvoie une proposition (rien n'est remplacé ici).
 api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
@@ -171,6 +177,7 @@ api.patch('/books/:id', (req, res) => {
 api.delete('/books/:id', (req, res) => {
   if (!bookOr404(req, res)) return;
   store.deleteBook(req.params.id);
+  for (const f of Object.values(myVoiceFiles(req.params.id))) fs.rmSync(f.file, { force: true });
   res.json({ ok: true });
 });
 api.post('/books/:id/page-count', (req, res) => {
@@ -231,6 +238,57 @@ api.post('/voice', async (req, res) => {
     res.json({ url: `/api/voice/${r.key}.wav`, cached: r.cached });
   } catch (e) { console.error('[voix]', e.message); res.status(e.status || 500).json({ error: e.message }); }
 });
+// ----- « Ma voix » : la maman enregistre elle-même l'histoire, page par page -----
+const MYVOICE_DIR = path.join(store.DATA_DIR, 'audio', 'mavoix');
+const MYVOICE_TYPES = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
+function myVoiceKeyOk(book, key) {
+  if (key === 'dedication' || key === 'end') return true;
+  const p = /^[A-Za-z0-9_-]{1,40}$/.test(key) && store.getPage(key);
+  return !!(p && p.bookId === book.id && (p.kind === 'page' || p.kind === 'cover'));
+}
+function myVoiceFiles(bookId) {
+  if (!fs.existsSync(MYVOICE_DIR)) return {};
+  const out = {};
+  for (const f of fs.readdirSync(MYVOICE_DIR)) {
+    const m = /^([A-Za-z0-9_-]+)__([A-Za-z0-9_-]+)\.(\w+)$/.exec(f);
+    if (m && m[1] === bookId) out[m[2]] = { file: path.join(MYVOICE_DIR, f), mtime: fs.statSync(path.join(MYVOICE_DIR, f)).mtimeMs };
+  }
+  return out;
+}
+api.get('/books/:id/myvoice', (req, res) => {
+  const book = bookOr404(req, res);
+  if (!book) return;
+  const files = myVoiceFiles(book.id);
+  res.json(Object.fromEntries(Object.entries(files).map(([k, v]) => [k, `/api/books/${book.id}/myvoice/${k}?v=${Math.round(v.mtime)}`])));
+});
+api.get('/books/:id/myvoice/:key', (req, res) => {
+  const book = bookOr404(req, res);
+  if (!book) return;
+  const f = myVoiceFiles(book.id)[req.params.key];
+  if (!f) return res.status(404).end();
+  res.sendFile(f.file);
+});
+api.put('/books/:id/myvoice/:key', express.raw({ type: () => true, limit: '20mb' }), (req, res) => {
+  const book = bookOr404(req, res);
+  if (!book) return;
+  if (!myVoiceKeyOk(book, req.params.key)) return res.status(400).json({ error: 'Page inconnue.' });
+  const ext = MYVOICE_TYPES[String(req.headers['content-type'] || '').split(';')[0].trim()];
+  if (!ext || !Buffer.isBuffer(req.body) || req.body.length < 100) return res.status(400).json({ error: 'Enregistrement vide ou illisible.' });
+  fs.mkdirSync(MYVOICE_DIR, { recursive: true });
+  const old = myVoiceFiles(book.id)[req.params.key];
+  const target = path.join(MYVOICE_DIR, `${book.id}__${req.params.key}.${ext}`);
+  fs.writeFileSync(`${target}.tmp`, req.body); fs.renameSync(`${target}.tmp`, target);
+  if (old && old.file !== target) fs.rmSync(old.file, { force: true });
+  res.json({ ok: true });
+});
+api.delete('/books/:id/myvoice/:key', (req, res) => {
+  const book = bookOr404(req, res);
+  if (!book) return;
+  const f = myVoiceFiles(book.id)[req.params.key];
+  if (f) fs.rmSync(f.file, { force: true });
+  res.json({ ok: true });
+});
+
 api.get('/voice/:key.wav', (req, res) => {
   if (!/^[a-f0-9]{32}$/.test(req.params.key)) return res.status(400).end();
   const f = tts.fileOf(req.params.key);
@@ -270,3 +328,7 @@ app.listen(PORT, () => {
   console.log(`BookIt est prêt sur le port ${PORT}`);
   scheduleBackups();
 });
+// HTTPS (certificat créé par l'installateur) : les navigateurs n'autorisent le micro qu'en HTTPS.
+if (TLS) {
+  require('node:https').createServer(TLS, app).listen(HTTPS_PORT, () => console.log(`BookIt (HTTPS) est prêt sur le port ${HTTPS_PORT}`));
+}

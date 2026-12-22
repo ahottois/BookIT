@@ -10,6 +10,8 @@ services:
     # Il n'est donc jamais joignable depuis Internet, même si ce serveur est aussi le routeur.
     ports:
       - "${BOOKIT_LAN_IP:?Indiquez BOOKIT_LAN_IP dans le fichier .env}:${BOOKIT_PORT:-8080}:3000"
+      # Même chose en HTTPS (nécessaire pour enregistrer sa voix avec le micro).
+      - "${BOOKIT_LAN_IP}:${BOOKIT_HTTPS_PORT:-8443}:3443"
     volumes:
       - ./donnees:/data
       - ./sauvegardes:/backups

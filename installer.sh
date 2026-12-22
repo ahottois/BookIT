@@ -53,12 +53,28 @@ mkdir -p donnees sauvegardes
 chown -R 1000:1000 donnees sauvegardes
 vert "Dossiers prêts : $(pwd)/donnees et $(pwd)/sauvegardes"
 
+# Certificat HTTPS pour la maison : sans lui, le navigateur refuse le micro (« Ma voix »).
+LAN_IP_TLS=$(grep '^BOOKIT_LAN_IP=' .env | cut -d= -f2)
+if [ ! -f donnees/tls/cert.pem ] || ! grep -qx "$LAN_IP_TLS" donnees/tls/ip 2>/dev/null; then
+  command -v openssl >/dev/null 2>&1 || { apt-get update -qq && apt-get install -y -qq openssl >/dev/null; }
+  mkdir -p donnees/tls
+  if openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=BookIt" \
+       -addext "subjectAltName=IP:${LAN_IP_TLS}" -keyout donnees/tls/key.pem -out donnees/tls/cert.pem >/dev/null 2>&1; then
+    echo "$LAN_IP_TLS" > donnees/tls/ip
+    chown -R 1000:1000 donnees/tls; chmod 600 donnees/tls/key.pem
+  else
+    echo "Attention : le certificat HTTPS n'a pas pu être créé (l'enregistrement de la voix ne marchera pas)."
+  fi
+fi
+
 info "4. Construction et démarrage de BookIt (quelques minutes la première fois)"
 docker compose up -d --build
 
 LAN_IP=$(grep '^BOOKIT_LAN_IP=' .env | cut -d= -f2)
 PORT=$(grep '^BOOKIT_PORT=' .env | cut -d= -f2); PORT=${PORT:-8080}
 ADRESSE="http://${LAN_IP}:${PORT}"
+HPORT=$(grep '^BOOKIT_HTTPS_PORT=' .env | cut -d= -f2); HPORT=${HPORT:-8443}
+ADRESSE_S="https://${LAN_IP}:${HPORT}"
 
 info "5. Vérification"
 OK=0
@@ -73,10 +89,14 @@ if [ "$OK" = 1 ]; then
   echo "  ╔══════════════════════════════════════════════════════════╗"
   echo "  ║   BookIt est installé et fonctionne !                    ║"
   echo "  ║                                                          ║"
-  printf "  ║   Adresse web :  %-40s║\n" "$ADRESSE"
+  printf "  ║   Adresse web :  %-40s║\n" "$ADRESSE_S"
   echo "  ║                                                          ║"
   echo "  ║   Ouvrez cette adresse dans le navigateur du PC de la    ║"
-  echo "  ║   maison et ajoutez-la en favori.                        ║"
+  echo "  ║   maison et ajoutez-la en favori. La 1re fois, le        ║"
+  echo "  ║   navigateur prévient : « Paramètres avancés » puis      ║"
+  echo "  ║   « Continuer vers le site » (c'est normal à la maison). ║"
+  printf "  ║   Sans HTTPS :   %-40s║\n" "$ADRESSE"
+  echo "  ║   (marche aussi, mais sans le micro pour « Ma voix »)    ║"
   echo "  ║   Les clés IA se règlent dans BookIt : ⚙️  Réglages.      ║"
   echo "  ╚══════════════════════════════════════════════════════════╝"
   printf '\033[0m'

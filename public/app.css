@@ -210,3 +210,21 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 
 .export-link { display: inline-block; margin-top: 8px; font-size: .9rem; color: var(--ink); text-decoration: none; padding: 3px 10px; border-radius: 999px; background: rgba(0,0,0,.05); }
 .export-link:hover { background: rgba(0,0,0,.1); }
+
+/* 🎤 Karaoké « Ma voix » */
+.karaoke { position: absolute; inset: 0; background: rgba(30,26,22,.75); display: flex; align-items: center; justify-content: center; z-index: 5; padding: 12px; }
+.karaoke-card { background: var(--paper); border-radius: 18px; padding: 18px 22px; width: min(980px, 100%); max-height: 100%; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+.karaoke-pic { height: 36vh; width: auto; max-width: 100%; aspect-ratio: 800 / 440; border-radius: 12px; background: #fff; display: block; margin: 0 auto; }
+.karaoke-text { font-size: clamp(1.4rem, 2.6vw, 2.1rem); line-height: 1.5; margin: 14px 0 10px; text-align: center; color: #b9aea4; }
+.karaoke-text span { transition: color .25s; }
+.karaoke-text span.lit { color: var(--ink); font-weight: 700; }
+.karaoke-row { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin: 8px 0; }
+.karaoke-rec { min-height: 64px; font-size: 1.2rem; padding: 10px 26px; }
+.karaoke-rec.on { background: #c0392b; animation: kpulse 1.2s infinite; }
+@keyframes kpulse { 50% { box-shadow: 0 0 0 10px rgba(192,57,43,.2); } }
+.karaoke-meter { height: 8px; background: rgba(0,0,0,.08); border-radius: 99px; overflow: hidden; margin: 4px auto 6px; max-width: 420px; }
+.karaoke-meter > div { height: 100%; width: 0; background: #5bb36b; transition: width .08s; }
+.karaoke-dots { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+.karaoke-dot { min-height: 36px; min-width: 40px; padding: 4px 8px; font-size: .9rem; border-radius: 99px; background: rgba(0,0,0,.06); }
+.karaoke-dot.ok { background: #d8efdc; }
+.karaoke-dot.on { outline: 3px solid var(--accent); }

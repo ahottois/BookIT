@@ -57,14 +57,17 @@ api.get('/config', (req, res) => res.json({ ai: ai.enabled(), aiProviders: ai.pr
 // Embellir un dessin avec l'IA : reçoit le dessin aplati, renvoie une proposition (rien n'est remplacé ici).
 api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
   const { pageId, image, style, provider } = req.body || {};
+  const mode = ['embellish', 'edit', 'create'].includes(req.body.mode) ? req.body.mode : 'embellish';
+  const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim().slice(0, 600) : '';
+  if ((mode === 'edit' || mode === 'create') && !instruction) return res.status(400).json({ error: 'Écrivez d\'abord ce que vous voulez.' });
   const page = store.getPage(pageId);
   if (!page) return res.status(404).json({ error: 'Page introuvable.' });
-  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(image || '');
+  const m = mode === 'create' ? [null, null] : /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(image || '');
   if (!m) return res.status(400).json({ error: 'Image invalide.' });
   const book = store.getBook(page.bookId);
   try {
     const out = await ai.embellish({
-      pngBase64: m[1], style, provider, kind: page.kind, heroName: book.heroName, heroDesc: book.heroDesc, age: book.age,
+      pngBase64: m[1], mode, instruction, style, provider, kind: page.kind, heroName: book.heroName, heroDesc: book.heroDesc, age: book.age,
       note: [page.text, page.imageDesc].filter(Boolean).join(' '),
     });
     res.json({ image: `data:${out.mime};base64,${out.data}`, remaining: out.remaining === undefined ? null : out.remaining });

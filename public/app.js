@@ -215,7 +215,7 @@
     const { book, pages } = await loadBook(id);
     const hero = pages.find((p) => p.kind === 'hero');
     const cfg = await api('/config');
-    const aiHint = cfg.ai ? h('p', { class: 'hint', style: 'margin-top:10px' }, '✨ Dans l\'atelier, le bouton « Embellir avec l\'IA » propose une version plus soignée de votre dessin.') : null;
+    const aiHint = cfg.ai ? h('p', { class: 'hint', style: 'margin-top:10px' }, '✨ L\'IA peut embellir votre dessin, le modifier avec vos mots (« ajoute-lui une écharpe rouge »), ou créer le héros à partir de sa description.') : null;
     stepPage(book, 2, '🦊', 'Votre héros',
       'Le héros, c\'est celui que l\'enfant va suivre et aimer tout au long du livre.',
       h('div', { class: 'two-col' },
@@ -234,8 +234,9 @@
           thumb(hero, 'Pas encore de dessin'),
           h('div', { style: 'height:10px' }),
           h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
-            h('button', { class: 'btn-main', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id)) }, hero.hasDrawing ? '🎨 Retoucher mon héros' : '🎨 Dessiner mon héros'),
-            h('button', { onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id), true) }, '📷 Importer un dessin')),
+            h('button', { class: 'btn-main', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id), null, { heroDesc: book.heroDesc }) }, hero.hasDrawing ? '🎨 Retoucher mon héros' : '🎨 Dessiner mon héros'),
+            h('button', { onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id), 'import') }, '📷 Importer un dessin'),
+            cfg.ai ? h('button', { class: 'ai-btn', onclick: () => openDraw(hero, `Le héros : ${book.heroName || 'mon héros'}`, book.heroDesc, null, () => viewStep2(id), hero.hasDrawing ? 'edit' : 'create', { heroDesc: book.heroDesc }) }, hero.hasDrawing ? '✨ Modifier avec l\'IA' : '✨ Créer mon héros avec l\'IA') : null),
           aiHint)),
       example('Exemple :', 'Pico est un petit hérisson qui adore compter les étoiles. Mais il a peur de tout ce qui est nouveau.'),
       navRow(book, 2));
@@ -430,8 +431,12 @@
     setTimeout(refreshPreview, 300);
   }
 
-  function openDraw(page, title, note, heroPageId, after, startImport) {
-    window.DrawStudio.open({ pageId: page.id, title, note, heroPageId, onClose: after, startImport });
+  function openDraw(page, title, note, heroPageId, after, start, extra) {
+    window.DrawStudio.open({
+      pageId: page.id, title, note, heroPageId, onClose: after,
+      startImport: start === 'import', startAI: start && start !== 'import' ? start : null,
+      isHero: page.kind === 'hero', ...(extra || {}),
+    });
   }
 
   // ---------- Écran : réglages ----------

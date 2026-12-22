@@ -43,43 +43,60 @@ function remaining() {
   return Math.max(0, cfg.dailyLimit - used);
 }
 
-function buildPrompt({ style, kind, heroName, heroDesc, age, note }) {
-  const lines = [
-    'This is a hand-drawn illustration made by a beginner for her own children\'s picture book.',
-    'Redraw it as a polished, professional children\'s book illustration.',
-    'Keep exactly the same characters, composition, poses, proportions, colors and charm,',
-    'so the artist clearly recognizes her own drawing. Do not add new characters or objects.',
-    `Style: ${STYLES[style] || STYLES.aquarelle}.`,
-    'Clean confident outlines, white or very simple light background around the subject.',
-    'Absolutely no text, letters, signature or watermark in the image.',
-  ];
+// Trois façons d'utiliser l'IA :
+//  - embellish : rendre le dessin plus soigné, sans rien changer d'autre ;
+//  - edit      : modifier le dessin selon une consigne écrite (« ajoute-lui un chapeau rouge ») ;
+//  - create    : créer une image à partir d'une description seule.
+function contextLines({ kind, heroName, heroDesc, age, note }) {
+  const lines = [];
   if (age) lines.push(`The book is for children aged ${age.replace('à', 'to').replace('ans', 'years')}.`);
   if (kind === 'hero' && (heroName || heroDesc)) {
-    lines.push(`The drawing shows the hero of the book${heroName ? `, named ${heroName}` : ''}.`);
-    if (heroDesc) lines.push(`Description by the author (in French): "${heroDesc}".`);
+    lines.push(`The image shows the hero of the book${heroName ? `, named ${heroName}` : ''}.`);
+    if (heroDesc) lines.push(`Description of the hero by the author (in French): "${heroDesc.slice(0, 500)}".`);
   } else if (note) {
     lines.push(`What happens on this page (in French): "${note.slice(0, 400)}".`);
   }
-  return lines.join(' ');
+  return lines;
+}
+const COMMON = [
+  'Clean confident outlines, white or very simple light background around the subject.',
+  'Absolutely no text, letters, signature or watermark in the image.',
+];
+
+function buildPrompt({ mode = 'embellish', style, instruction, ...ctx }) {
+  const styleLine = style === 'garder' ? '' : `Style: ${STYLES[style] || STYLES.aquarelle}.`;
+  let lines;
+  if (mode === 'create') {
+    lines = [
+      'Create a polished, professional illustration for a children\'s picture book.',
+      `What to draw, as described by the author (in French): "${instruction}".`,
+      'Friendly, gentle and reassuring, suitable for young children.', styleLine,
+    ];
+  } else if (mode === 'edit') {
+    lines = [
+      'This is an illustration for a children\'s picture book, made by its author.',
+      `Change it as the author asks (in French): "${instruction}".`,
+      'Change only what is asked. Keep everything else the same: characters, composition, colors and drawing style,',
+      'so the author still recognizes her own drawing.',
+    ];
+    if (style !== 'garder') lines.push(styleLine);
+  } else {
+    lines = [
+      'This is a hand-drawn illustration made by a beginner for her own children\'s picture book.',
+      'Redraw it as a polished, professional children\'s book illustration.',
+      'Keep exactly the same characters, composition, poses, proportions, colors and charm,',
+      'so the artist clearly recognizes her own drawing. Do not add new characters or objects.', styleLine,
+    ];
+    if (instruction) lines.push(`Extra wish from the author (in French): "${instruction}".`);
+  }
+  return [...lines, ...COMMON, ...contextLines(ctx)].filter(Boolean).join(' ');
 }
 
-async function embellishLocal({ pngBase64, style, kind, heroDesc }) {
-  const prompt = [
-    'children\'s picture book illustration, professional, polished, clean outlines, white background',
-    LOCAL_STYLE_WORDS[style] || LOCAL_STYLE_WORDS.aquarelle,
-    kind === 'hero' && heroDesc ? `character: ${heroDesc}` : '',
-  ].filter(Boolean).join(', ');
+async function callLocal(path, body) {
   let res;
   try {
-    res = await fetch(`${cfg.localUrl}/sdapi/v1/img2img`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        init_images: [pngBase64], prompt,
-        negative_prompt: 'text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry',
-        denoising_strength: LOCAL_STRENGTH[style] || 0.5, steps: 28, cfg_scale: 6,
-        width: 1024, height: 576, sampler_name: 'DPM++ 2M', batch_size: 1,
-      }),
+    res = await fetch(`${cfg.localUrl}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       signal: AbortSignal.timeout(600000),
     });
   } catch (e) {
@@ -89,9 +106,25 @@ async function embellishLocal({ pngBase64, style, kind, heroDesc }) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.images || !data.images[0]) {
     console.error('[ia locale] erreur', res.status, JSON.stringify(data).slice(0, 300));
-    throw Object.assign(new Error('L\'IA de la maison n\'a pas pu traiter le dessin.'), { status: 502 });
+    throw Object.assign(new Error('L\'IA de la maison n\'a pas pu faire l\'image.'), { status: 502 });
   }
   return { mime: 'image/png', data: data.images[0].replace(/^data:image\/\w+;base64,/, '') };
+}
+
+async function embellishLocal({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc }) {
+  const prompt = [
+    instruction || '',
+    'children\'s picture book illustration, professional, polished, clean outlines, white background',
+    style === 'garder' ? '' : (LOCAL_STYLE_WORDS[style] || LOCAL_STYLE_WORDS.aquarelle),
+    kind === 'hero' && heroDesc ? `character: ${heroDesc}` : '',
+  ].filter(Boolean).join(', ');
+  const common = {
+    prompt, negative_prompt: 'text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry',
+    steps: 28, cfg_scale: 6, width: 1024, height: 576, sampler_name: 'DPM++ 2M', batch_size: 1,
+  };
+  if (mode === 'create' || !pngBase64) return callLocal('/sdapi/v1/txt2img', common);
+  const strength = mode === 'edit' ? 0.62 : (LOCAL_STRENGTH[style] || 0.5);
+  return callLocal('/sdapi/v1/img2img', { ...common, init_images: [pngBase64], denoising_strength: strength });
 }
 
 async function embellish({ pngBase64, provider, ...ctx }) {
@@ -104,7 +137,7 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   used++;
   const url = `${BASE}/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`;
   const body = {
-    contents: [{ parts: [{ text: buildPrompt(ctx) }, { inline_data: { mime_type: 'image/png', data: pngBase64 } }] }],
+    contents: [{ parts: [{ text: buildPrompt(ctx) }, ...(pngBase64 && ctx.mode !== 'create' ? [{ inline_data: { mime_type: 'image/png', data: pngBase64 } }] : [])] }],
     generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
   };
   const res = await fetch(url, {
@@ -122,7 +155,7 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   const img = parts.map((p) => p.inlineData || p.inline_data).find((d) => d && d.data);
   if (!img) {
     console.error('[ia] pas d\'image dans la réponse', JSON.stringify(data).slice(0, 500));
-    throw Object.assign(new Error('L\'IA n\'a pas renvoyé d\'image. Essayez un autre style ou réessayez.'), { status: 502 });
+    throw Object.assign(new Error('L\'IA n\'a pas renvoyé d\'image. Essayez une autre consigne ou réessayez.'), { status: 502 });
   }
   return { mime: img.mimeType || img.mime_type || 'image/png', data: img.data, remaining: remaining() };
 }

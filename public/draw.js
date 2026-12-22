@@ -203,7 +203,7 @@
 
   // ======================================================================
   function open(opts) {
-    const { pageId, title, note, heroPageId, onClose, onSaved, startImport } = opts;
+    const { pageId, title, note, heroPageId, onClose, onSaved, startImport, startAI, isHero, heroDesc } = opts;
     const state = {
       tool: 'crayon', color: PALETTE[0], size: 1, layer: 'lines', shape: 'etoile',
       undo: [], redo: [], dirty: new Set(), saving: false, closed: false,
@@ -611,37 +611,81 @@
       }
       return true;
     }
-    const STYLE_CHOICES = [
-      ['aquarelle', '🎨 Aquarelle douce'], ['crayons', '🖍️ Crayons de couleur'], ['fidele', '✏️ Fidèle à mon trait'],
-    ];
     let aiProviders = [];
-    async function embellish() {
-      if (isEmpty()) { alertBox('Dessinez ou importez d\'abord un dessin, puis l\'IA pourra l\'embellir.'); return; }
+    const STYLE_CHOICES = [
+      ['garder', '🖼️ Garder mon style'], ['aquarelle', '🎨 Aquarelle douce'], ['crayons', '🖍️ Crayons de couleur'], ['fidele', '✏️ Fidèle à mon trait'],
+    ];
+    const MODES = {
+      embellish: { label: '✨ Embellir mon dessin', btn: '✨ Embellir', needsImage: true },
+      edit: { label: '✍️ Modifier avec mes mots', btn: '✍️ Modifier', needsImage: true, ask: 'Que faut-il changer ?' },
+      create: { label: '🪄 Créer une image avec des mots', btn: '🪄 Créer', needsImage: false, ask: 'Décrivez l\'image que vous voulez' },
+    };
+    const IDEAS = {
+      edit: isHero
+        ? ['Ajoute-lui une écharpe rouge', 'Fais-le sourire', 'Donne-lui de grands yeux brillants', 'Mets-le dans une forêt', 'Enlève le fond']
+        : ['Ajoute un soleil dans le ciel', 'Mets plus de couleurs', 'Fais que ce soit la nuit', 'Ajoute des fleurs dans l\'herbe'],
+      create: isHero
+        ? ['Un petit hérisson tout rond avec une écharpe rouge', 'Une petite fille aux cheveux bouclés avec un ciré jaune', 'Un ours en peluche qui porte un sac à dos']
+        : ['Le héros regarde les étoiles depuis sa fenêtre', 'Une forêt douce au coucher du soleil', 'Le héros et ses amis font un pique-nique'],
+    };
+    async function embellish(startMode) {
+      const empty = isEmpty();
+      let mode = startMode || (empty ? 'create' : 'embellish');
+      if (empty && MODES[mode].needsImage) mode = 'create';
       let style = 'aquarelle';
       let provider = aiProviders[0];
       const PROVIDERS = { local: ['🏠 Gratuit', 'IA de la maison, plus lente'], gemini: ['☁️ Payant', 'Google Gemini, environ 5 centimes, meilleur résultat'] };
       const provBtns = aiProviders.map((k) => h('button', { class: `chip${k === provider ? ' on' : ''}`, onclick: () => { provider = k; provBtns.forEach((b, i) => b.classList.toggle('on', aiProviders[i] === k)); } }, h('b', {}, PROVIDERS[k][0]), ' · ', PROVIDERS[k][1]));
       const original = flatten();
       original.className = 'modal-preview';
+      const originalBox = h('div', {}, h('b', {}, 'Votre dessin'), original);
       const result = h('div', { class: 'modal-preview ai-wait' }, 'La proposition apparaîtra ici');
       const info = h('p', { class: 'muted', style: 'margin:8px 0 0' }, '');
       const styleBtns = STYLE_CHOICES.map(([k, label]) => h('button', { class: `chip${k === style ? ' on' : ''}`, onclick: () => { style = k; styleBtns.forEach((b, i) => b.classList.toggle('on', STYLE_CHOICES[i][0] === k)); } }, label));
-      const goBtn = h('button', { class: 'btn-main', onclick: run }, '✨ Embellir');
+      const prompt = h('textarea', { rows: 2, placeholder: '', style: 'font-size:1.05rem' });
+      if (mode === 'create' && isHero && heroDesc) prompt.value = heroDesc;
+      const ideas = h('div', { class: 'chips' });
+      const askLabel = h('b', {});
+      const askBox = h('div', {}, askLabel, prompt, ideas);
+      const goBtn = h('button', { class: 'btn-main', onclick: run });
       const keepBtn = h('button', { class: 'btn-main', style: 'display:none', onclick: keep }, '👍 Garder cette version');
+      const modeBtns = Object.entries(MODES).map(([k, md]) => h('button', {
+        class: 'chip', disabled: empty && md.needsImage, title: empty && md.needsImage ? 'Dessinez ou importez d\'abord un dessin' : '',
+        onclick: () => { mode = k; drawMode(); },
+      }, md.label));
+      function drawMode() {
+        const md = MODES[mode];
+        modeBtns.forEach((b, i) => b.classList.toggle('on', Object.keys(MODES)[i] === mode));
+        askBox.style.display = md.ask ? '' : 'none';
+        askLabel.textContent = md.ask || '';
+        prompt.placeholder = mode === 'edit' ? 'Par exemple : ajoute-lui une écharpe rouge' : 'Par exemple : un petit hérisson tout rond qui regarde les étoiles';
+        ideas.replaceChildren(...(IDEAS[mode] || []).map((t) => h('button', { class: 'chip', style: 'min-height:40px;font-size:.9rem', onclick: () => { prompt.value = t; prompt.focus(); } }, t)));
+        originalBox.style.display = md.needsImage ? '' : 'none';
+        goBtn.textContent = md.btn;
+        // « Garder mon style » n'a de sens que pour modifier un dessin existant.
+        if (mode === 'edit') style = 'garder'; else if (style === 'garder') style = 'aquarelle';
+        styleBtns.forEach((b, i) => { b.classList.toggle('on', STYLE_CHOICES[i][0] === style); b.style.display = STYLE_CHOICES[i][0] === 'garder' && mode !== 'edit' ? 'none' : ''; });
+      }
       const m = modal(
-        h('h2', {}, '✨ Embellir avec l\'IA'),
-        h('p', { class: 'muted' }, 'L\'IA redessine votre dessin de façon plus soignée, en gardant vos personnages et vos idées. Votre dessin reste sauvegardé : rien n\'est remplacé sans votre accord.'),
+        h('h2', {}, '✨ L\'IA m\'aide'),
+        h('p', { class: 'muted' }, 'Votre dessin reste sauvegardé : rien n\'est remplacé sans votre accord.'),
+        h('div', { class: 'chips' }, modeBtns),
+        askBox,
         aiProviders.length > 1 ? h('div', {}, h('b', {}, 'Quelle IA ?'), h('div', { class: 'chips' }, provBtns)) : null,
         h('b', {}, 'Quel style ?'), h('div', { class: 'chips' }, styleBtns),
-        h('div', { class: 'modal-choices' }, h('div', {}, h('b', {}, 'Votre dessin'), original), h('div', {}, h('b', {}, 'Proposition de l\'IA'), result)),
+        h('div', { class: 'modal-choices' }, originalBox, h('div', {}, h('b', {}, 'Proposition de l\'IA'), result)),
         info,
         h('div', { class: 'nav-row' }, h('button', { class: 'btn-ghost', onclick: () => m.close() }, 'Fermer'), h('div', { style: 'display:flex;gap:10px' }, goBtn, keepBtn)));
+      drawMode();
       let proposal = null;
       async function run() {
-        goBtn.disabled = true; keepBtn.style.display = 'none';
+        if (MODES[mode].ask && !prompt.value.trim()) { prompt.focus(); info.textContent = '✍️ ' + MODES[mode].ask + ' : écrivez-le dans la case.'; return; }
+        goBtn.disabled = true; keepBtn.style.display = 'none'; info.textContent = '';
         result.className = 'modal-preview ai-wait'; result.replaceChildren(provider === 'local' ? '⏳ L\'IA de la maison dessine… (cela peut prendre une ou deux minutes)' : '⏳ L\'IA dessine… (environ 20 secondes)');
         try {
-          const res = await fetch('/api/ai/embellish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pageId, style, provider, image: original.toDataURL('image/png') }) });
+          const body = { pageId, style, provider, mode, instruction: prompt.value.trim() };
+          if (MODES[mode].needsImage) body.image = original.toDataURL('image/png');
+          const res = await fetch('/api/ai/embellish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || 'Erreur');
           proposal = await loadImage(data.image);
@@ -664,18 +708,19 @@
         ctx.colors.drawImage(proposal, (W - dw) / 2, (H - dh) / 2, dw, dh);
         markDirty('lines'); markDirty('colors');
         m.close();
-        flash('Nouvelle version gardée ! « Annuler » ramène votre dessin d\'origine.');
+        flash('Nouvelle version gardée ! « Annuler » ramène le dessin d\'avant.');
       }
     }
     fetch('/api/config').then((r) => r.json()).then((c) => {
       aiProviders = c.aiProviders || [];
-      if (c.ai) top.insertBefore(h('button', { class: 'btn-small ai-btn', onclick: embellish }, '✨ Embellir avec l\'IA'), undoBtn);
+      if (c.ai) top.insertBefore(h('button', { class: 'btn-small ai-btn', onclick: () => embellish() }, '✨ L\'IA m\'aide'), undoBtn);
+      if (c.ai && startAI) loaded.then(() => embellish(startAI));
     }).catch(() => {});
     top.insertBefore(h('button', { class: 'btn-small', onclick: () => fileInput.click() }, '📷 Importer un dessin'), undoBtn);
     if (startImport) fileInput.click();
 
     // Chargement du dessin existant
-    (async () => {
+    const loaded = (async () => {
       for (const layer of ['colors', 'lines']) {
         const img = await loadImage(`/api/pages/${pageId}/drawing/${layer}?t=${Date.now()}`);
         if (img) ctx[layer].drawImage(img, 0, 0, W, H);

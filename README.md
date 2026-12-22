@@ -84,7 +84,9 @@ sudo docker compose up -d
 
 ## Embellir les dessins avec l'IA (facultatif)
 
-Dans l'atelier de dessin, le bouton « ✨ Embellir avec l'IA » propose une version plus soignée du dessin.
+Dans l'atelier de dessin, le bouton « ✨ L'IA m'aide » sait faire trois choses : embellir le dessin, le modifier avec des mots
+(« ajoute-lui une écharpe rouge ») ou créer une image à partir d'une description. À l'étape du héros,
+le bouton « ✨ Créer mon héros avec l'IA » part directement de la description du héros.
 Le dessin d'origine n'est jamais remplacé sans accord, et « Annuler » le ramène.
 Deux IA peuvent être branchées, et votre maman choisit à chaque fois laquelle utiliser.
 

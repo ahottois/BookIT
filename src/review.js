@@ -62,19 +62,29 @@ function buildReviewPrompt(book, pages) {
   ].join('\n');
 }
 
-async function aiReview(bookId) {
+async function aiReview(bookId, provider) {
   const key = ai.cfg.apiKey;
-  if (!key) throw Object.assign(new Error('La relecture par l\'IA demande une clé Gemini (⚙️ Réglages).'), { status: 400 });
+  const local = provider === 'local' || (!provider && !key);
+  if (!local && !key) throw Object.assign(new Error('La relecture par l\'IA demande une clé Gemini (⚙️ Réglages).'), { status: 400 });
   const book = getBook(bookId);
   const pages = listPages(bookId).filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
   if (!pages.some((p) => p.text.trim())) throw Object.assign(new Error('Écrivez d\'abord le texte de quelques pages.'), { status: 400 });
   const prompt = buildReviewPrompt(book, pages);
   // Même texte = même réponse : on ne repaie jamais une relecture déjà faite.
-  const hash = crypto.createHash('sha256').update(TEXT_MODEL + '\n' + prompt).digest('hex').slice(0, 32);
-  const cached = getSetting(`review:${bookId}`);
+  const info = local ? await ai.localInfo() : null;
+  const modelId = local ? `ollama:${info.textModel || ''}` : TEXT_MODEL;
+  const hash = crypto.createHash('sha256').update(modelId + '\n' + prompt).digest('hex').slice(0, 32);
+  const cacheKey = local ? `review-local:${bookId}` : `review:${bookId}`;
+  const cached = getSetting(cacheKey);
   if (cached) {
     try { const c = JSON.parse(cached); if (c.hash === hash) return { ...c.result, cached: true }; } catch { /* on refait */ }
   }
+  let text;
+  if (local) text = (await ai.ollamaText(prompt)).text;
+  else text = await geminiText(key, prompt);
+  return finishReview(bookId, pages, text, cacheKey, hash);
+}
+async function geminiText(key, prompt) {
   const res = await fetch(`${BASE}/v1beta/models/${encodeURIComponent(TEXT_MODEL)}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -90,7 +100,9 @@ async function aiReview(bookId) {
     console.error('[relecture] erreur', res.status, JSON.stringify(data).slice(0, 400));
     throw Object.assign(new Error('La relecture n\'a pas pu se faire. Réessayez dans un moment.'), { status: 502 });
   }
-  const text = ((data.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
+  return ((data.candidates || [])[0]?.content?.parts || []).map((p) => p.text || '').join('');
+}
+function finishReview(bookId, pages, text, cacheKey, hash) {
   let parsed;
   try { parsed = JSON.parse(text.replace(/^```json\s*|```\s*$/g, '')); } catch {
     console.error('[relecture] réponse illisible', text.slice(0, 300));
@@ -108,7 +120,7 @@ async function aiReview(bookId) {
     }).filter(Boolean),
     general: (Array.isArray(parsed.general) ? parsed.general : []).filter((x) => typeof x === 'string').slice(0, 3).map((x) => x.slice(0, 400)),
   };
-  setSetting(`review:${bookId}`, JSON.stringify({ hash, result }));
+  setSetting(cacheKey, JSON.stringify({ hash, result }));
   return { ...result, cached: false };
 }
 

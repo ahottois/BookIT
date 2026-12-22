@@ -297,13 +297,14 @@ api.get('/voice/:key.wav', (req, res) => {
   res.sendFile(f);
 });
 
-api.get('/books/:id/check', (req, res) => {
+api.get('/books/:id/check', async (req, res) => {
   if (!bookOr404(req, res)) return;
-  res.json({ issues: review.freeChecks(req.params.id), aiAvailable: !!ai.cfg.apiKey });
+  const info = await ai.localInfo().catch(() => ({}));
+  res.json({ issues: review.freeChecks(req.params.id), aiAvailable: !!ai.cfg.apiKey, localAvailable: info.kind === 'ollama' && !!info.textModel });
 });
 api.post('/books/:id/review', async (req, res) => {
   if (!bookOr404(req, res)) return;
-  try { res.json(await review.aiReview(req.params.id)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+  try { res.json(await review.aiReview(req.params.id, (req.body || {}).provider === 'local' ? 'local' : (req.body || {}).provider === 'gemini' ? 'gemini' : undefined)); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 api.get('/books/:id/pdf', (req, res) => {

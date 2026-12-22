@@ -461,7 +461,7 @@
   async function viewCheck(id) {
     const { book, pages } = await loadBook(id);
     const inner = pages.filter((p) => p.kind === 'page').sort((a, b) => a.idx - b.idx);
-    const { issues, aiAvailable } = await api(`/books/${id}/check`);
+    const { issues, aiAvailable, localAvailable } = await api(`/books/${id}/check`);
     const pageLink = (n) => h('button', { class: 'btn-ghost btn-small', onclick: () => go(`#/livre/${id}/pages/${inner[n - 1].id}`) }, `Aller à la page ${n} →`);
     const warn = issues.filter((x) => x.level === 'warn').length;
     const general = issues.filter((x) => x.page == null);
@@ -470,11 +470,14 @@
     const icon = (l) => (l === 'warn' ? '⚠️ ' : '💡 ');
 
     const aiBox = h('div');
-    const aiBtn = h('button', { class: 'btn-main ai-btn', style: 'color:var(--ink)', onclick: runAI }, '✨ Faire relire le texte par l\'IA');
-    async function runAI() {
-      aiBtn.disabled = true; aiBox.replaceChildren(h('p', { class: 'muted' }, '⏳ L\'IA relit votre livre… (quelques secondes)'));
+    const freeBtn = localAvailable ? h('button', { class: 'btn-main ai-btn', style: 'color:var(--ink)', onclick: () => runAI('local') }, '🏠 Relecture gratuite (IA de la maison)') : null;
+    const paidBtn = aiAvailable ? h('button', { class: localAvailable ? 'btn-ghost' : 'btn-main ai-btn', style: localAvailable ? '' : 'color:var(--ink)', onclick: () => runAI('gemini') }, localAvailable ? '☁️ Relecture Gemini (moins d\'un centime)' : '✨ Faire relire le texte par l\'IA') : null;
+    const aiBtn = h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' }, freeBtn, paidBtn);
+    async function runAI(provider) {
+      [freeBtn, paidBtn].forEach((b) => b && (b.disabled = true));
+      aiBox.replaceChildren(h('p', { class: 'muted' }, provider === 'local' ? '⏳ L\'IA de la maison relit votre livre… (cela peut prendre une minute)' : '⏳ L\'IA relit votre livre… (quelques secondes)'));
       try {
-        const r = await api(`/books/${id}/review`, { method: 'POST' });
+        const r = await api(`/books/${id}/review`, { method: 'POST', body: { provider } });
         aiBox.replaceChildren(...[
           r.cached ? h('p', { class: 'hint' }, 'Le texte n\'a pas changé depuis la dernière relecture : voici le même résultat, sans nouveau coût.') : null,
           r.general.length ? h('div', { class: 'helpbox' }, h('h3', {}, '📖 Sur l\'histoire'), h('ul', {}, r.general.map((g) => h('li', {}, g)))) : null,
@@ -495,7 +498,7 @@
             return card;
           })].filter(Boolean));
       } catch (e) { aiBox.replaceChildren(h('p', { style: 'color:#a33' }, '😕 ' + e.message)); }
-      finally { aiBtn.disabled = false; }
+      finally { [freeBtn, paidBtn].forEach((b) => b && (b.disabled = false)); }
     }
 
     $app.replaceChildren(topbar(), stepsBar(book, 'check'), h('div', { class: 'wrap' },
@@ -509,9 +512,9 @@
         !issues.length ? h('p', {}, '🎉 Tout est prêt. Votre livre peut être imprimé !') : null),
       h('div', { class: 'card' },
         h('h2', {}, '✨ Relecture du texte par l\'IA'),
-        aiAvailable
-          ? h('div', {}, h('p', { class: 'muted' }, 'L\'IA corrige les fautes et donne quelques conseils. Elle ne lit que le texte (pas les images) : cela coûte moins d\'un centime, et rien si le texte n\'a pas changé.'), aiBtn, h('div', { style: 'height:14px' }), aiBox)
-          : h('p', { class: 'muted' }, 'Pour faire relire le texte par l\'IA, ajoutez une clé Gemini dans ⚙️ Réglages.'))));
+        aiAvailable || localAvailable
+          ? h('div', {}, h('p', { class: 'muted' }, localAvailable ? 'L\'IA corrige les fautes et donne quelques conseils. Celle de la maison est gratuite ; Gemini est souvent plus fine et coûte moins d\'un centime.' : 'L\'IA corrige les fautes et donne quelques conseils. Elle ne lit que le texte (pas les images) : cela coûte moins d\'un centime, et rien si le texte n\'a pas changé.'), aiBtn, h('div', { style: 'height:14px' }), aiBox)
+          : h('p', { class: 'muted' }, 'Pour faire relire le texte par l\'IA, ajoutez une clé Gemini ou l\'adresse d\'Ollama dans ⚙️ Réglages.'))));
   }
 
   // Étape 6 : la couverture et le PDF
@@ -583,7 +586,7 @@
     drawKeyState();
 
     // IA locale (gratuite)
-    const urlInput = h('input', { type: 'text', placeholder: 'Par exemple : http://192.168.2.50:7860', value: st.localAiUrl || '' });
+    const urlInput = h('input', { type: 'text', placeholder: 'Par exemple : http://192.168.2.1:11434', value: st.localAiUrl || '' });
     const urlMsg = h('div', { class: 'hint', style: 'margin-top:8px;min-height:1.4em' });
 
     const limitInput = h('input', { type: 'text', inputmode: 'numeric', value: String(st.aiDailyLimit), style: 'max-width:140px' });
@@ -625,7 +628,7 @@
 
       h('div', { class: 'card' },
         h('h2', {}, '🏠 IA gratuite : dans la maison'),
-        h('p', {}, 'Rien ne sort de la maison et c\'est gratuit, mais il faut un PC avec une carte graphique NVIDIA (8 Go ou plus) où tourne Stable Diffusion WebUI Forge, lancé avec les options --api --listen.'),
+        h('p', {}, 'Rien ne sort de la maison et c\'est gratuit. BookIt sait utiliser Ollama (adresse souvent http://<serveur>:11434) ou Stable Diffusion WebUI Forge (lancé avec --api --listen). Avec Ollama, la relecture du texte devient aussi gratuite.'),
         h('label', {}, 'Adresse de l\'IA de la maison'), urlInput,
         h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap;margin-top:12px' },
           h('button', { class: 'btn-main', onclick: async () => {

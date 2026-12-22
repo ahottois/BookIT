@@ -118,6 +118,72 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
   return out;
 }
 
+// ----- L'IA de la maison peut être Stable Diffusion (Forge/A1111) ou Ollama -----
+const IMAGE_MODEL_RE = /(z-image|flux|image|sdxl|stable-diffusion|diffusion)/i;
+let infoCache = { url: '', at: 0, info: null };
+async function localInfo(url = cfg.localUrl, fresh = false) {
+  url = String(url || '').replace(/\/+$/, '');
+  if (!url) return { kind: 'none' };
+  if (!fresh && infoCache.url === url && Date.now() - infoCache.at < 60000) return infoCache.info;
+  let info = { kind: 'offline' };
+  const tags = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (tags && tags.ok) {
+    const j = await tags.json().catch(() => null);
+    if (j && Array.isArray(j.models)) {
+      const names = j.models.map((m) => m.name || m.model).filter(Boolean);
+      const imageModels = names.filter((n) => IMAGE_MODEL_RE.test(n));
+      const textModels = names.filter((n) => !IMAGE_MODEL_RE.test(n) && !/embed|vision|llava|whisper/i.test(n));
+      const pref = textModels.find((n) => /(mistral|qwen|llama|gemma)/i.test(n)) || textModels[0] || '';
+      info = { kind: 'ollama', models: names, imageModel: imageModels[0] || '', textModel: pref };
+    }
+  }
+  if (info.kind === 'offline') {
+    const sd = await fetch(`${url}/sdapi/v1/sd-models`, { signal: AbortSignal.timeout(8000) }).catch(() => null);
+    const m = sd && sd.ok ? await sd.json().catch(() => null) : null;
+    if (Array.isArray(m)) info = { kind: 'sd', models: m.map((x) => x.title) };
+    else if (sd || tags) info = { kind: 'other', status: (sd || tags).status };
+  }
+  infoCache = { url, at: Date.now(), info };
+  return info;
+}
+
+async function embellishOllama(info, { pngBase64, mode = 'embellish', ...ctx }) {
+  if (!info.imageModel) throw Object.assign(new Error('Ollama est bien là, mais n\'a pas de modèle pour dessiner. Sur le serveur : ollama pull x/z-image-turbo'), { status: 400 });
+  const body = {
+    model: info.imageModel, prompt: buildPrompt({ mode, ...ctx }), stream: false, width: 1024, height: 576,
+    ...(pngBase64 && mode !== 'create' ? { images: [pngBase64, ...(ctx.refs || []).map((r) => r.data)] } : (ctx.refs || []).length ? { images: ctx.refs.map((r) => r.data) } : {}),
+  };
+  let res;
+  try {
+    res = await fetch(`${cfg.localUrl}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(900000) });
+  } catch (e) {
+    console.error('[ollama] injoignable', e.message);
+    throw Object.assign(new Error('L\'IA de la maison (Ollama) ne répond pas.'), { status: 502 });
+  }
+  const data = await res.json().catch(() => ({}));
+  const img = data.image || (Array.isArray(data.images) && data.images[0]);
+  if (!res.ok || !img) {
+    console.error('[ollama] erreur', res.status, JSON.stringify(data).slice(0, 300));
+    throw Object.assign(new Error(data.error ? `Ollama : ${String(data.error).slice(0, 200)}` : 'Ollama n\'a pas renvoyé d\'image.'), { status: 502 });
+  }
+  return { mime: 'image/png', data: String(img).replace(/^data:image\/\w+;base64,/, '') };
+}
+
+// Texte avec Ollama (relecture gratuite). Renvoie le texte de la réponse.
+async function ollamaText(prompt) {
+  const info = await localInfo();
+  if (info.kind !== 'ollama' || !info.textModel) throw Object.assign(new Error('Aucune IA de texte gratuite n\'est branchée (Ollama, ⚙️ Réglages).'), { status: 400 });
+  const res = await fetch(`${cfg.localUrl}/api/generate`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: info.textModel, prompt, format: 'json', stream: false, options: { temperature: 0.2 } }),
+    signal: AbortSignal.timeout(600000),
+  }).catch(() => null);
+  if (!res) throw Object.assign(new Error('L\'IA de la maison (Ollama) ne répond pas.'), { status: 502 });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { console.error('[ollama texte]', res.status, JSON.stringify(data).slice(0, 300)); throw Object.assign(new Error('L\'IA de la maison n\'a pas pu relire le texte.'), { status: 502 }); }
+  return { text: data.response || '', model: info.textModel };
+}
+
 async function callLocal(path, body) {
   let res;
   try {
@@ -137,7 +203,14 @@ async function callLocal(path, body) {
   return { mime: 'image/png', data: data.images[0].replace(/^data:image\/\w+;base64,/, '') };
 }
 
-async function embellishLocal({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs }) {
+async function embellishLocal(args) {
+  const info = await localInfo();
+  if (info.kind === 'ollama') return embellishOllama(info, args);
+  if (info.kind === 'offline') throw Object.assign(new Error('L\'IA de la maison ne répond pas à son adresse (⚙️ Réglages).'), { status: 502 });
+  if (info.kind === 'other') throw Object.assign(new Error('L\'adresse de l\'IA de la maison n\'est ni Stable Diffusion ni Ollama (⚙️ Réglages).'), { status: 400 });
+  return embellishSD(args);
+}
+async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs }) {
   const prompt = [
     instruction || '',
     ...(refs || []).map((r) => [r.name, r.desc].filter(Boolean).join(': ')),
@@ -195,11 +268,16 @@ async function testGemini(key) {
   return { ok: false, message: res.status === 400 || res.status === 403 ? 'Cette clé est refusée par Google. Vérifiez-la.' : `Google a répondu une erreur (${res.status}).` };
 }
 async function testLocal(url) {
-  const res = await fetch(`${url.replace(/\/+$/, '')}/sdapi/v1/sd-models`, { signal: AbortSignal.timeout(10000) }).catch(() => null);
-  if (!res) return { ok: false, message: 'Aucune réponse à cette adresse. Le PC est-il allumé, et l\'IA lancée avec --api --listen ?' };
-  if (!res.ok) return { ok: false, message: `L'adresse répond, mais pas comme une IA Stable Diffusion (${res.status}).` };
-  const models = await res.json().catch(() => []);
-  return { ok: true, message: `L'IA de la maison répond${models.length ? ` (${models.length} modèle${models.length > 1 ? 's' : ''})` : ''}.` };
+  const info = await localInfo(url, true);
+  if (info.kind === 'ollama') {
+    const parts = [`Ollama répond (${info.models.length} modèle${info.models.length > 1 ? 's' : ''}).`];
+    parts.push(info.imageModel ? `Dessins : ${info.imageModel}.` : 'Aucun modèle pour dessiner : installez-en un sur le serveur (ollama pull x/z-image-turbo).');
+    parts.push(info.textModel ? `Relecture du texte : ${info.textModel} (gratuite).` : 'Aucun modèle de texte pour la relecture.');
+    return { ok: true, message: parts.join(' ') };
+  }
+  if (info.kind === 'sd') return { ok: true, message: `Stable Diffusion répond${info.models.length ? ` (${info.models.length} modèle${info.models.length > 1 ? 's' : ''})` : ''}.` };
+  if (info.kind === 'other') return { ok: false, message: `L'adresse répond (${info.status}), mais ce n'est ni Ollama ni Stable Diffusion. Si c'est Open WebUI (page de connexion), mettez plutôt l'adresse d'Ollama, souvent http://<serveur>:11434.` };
+  return { ok: false, message: 'Aucune réponse à cette adresse depuis BookIt. Vérifiez l\'adresse et le port. Si l\'IA tourne sur ce même serveur, elle doit écouter sur le réseau de la maison et pas seulement sur 127.0.0.1 (pour Ollama : OLLAMA_HOST=0.0.0.0).' };
 }
 
-module.exports = { testGemini, testLocal, cfg, enabled, providers, remaining, embellish, buildPrompt, STYLES };
+module.exports = { localInfo, ollamaText, testGemini, testLocal, cfg, enabled, providers, remaining, embellish, buildPrompt, STYLES };

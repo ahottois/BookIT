@@ -75,7 +75,10 @@ const pageOr404 = (req, res) => {
   return page;
 };
 
-api.get('/config', (req, res) => res.json({ ai: ai.enabled(), aiProviders: ai.providers(), aiRemaining: ai.remaining(), httpsPort: TLS ? HTTPS_PUBLIC_PORT : null }));
+api.get('/config', async (req, res) => {
+  const aiProviders = await ai.imageProviders();
+  res.json({ ai: aiProviders.length > 0, aiProviders, aiRemaining: ai.remaining(), httpsPort: TLS ? HTTPS_PUBLIC_PORT : null });
+});
 
 // Embellir un dessin avec l'IA : reçoit le dessin aplati, renvoie une proposition (rien n'est remplacé ici).
 api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {

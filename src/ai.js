@@ -36,6 +36,16 @@ function providers() {
   if (cfg.apiKey) list.push('gemini');
   return list;
 }
+// Fournisseurs qui savent vraiment dessiner (Ollama sans modèle d'images ne compte pas).
+async function imageProviders() {
+  const list = [];
+  if (cfg.localUrl) {
+    const info = await localInfo().catch(() => ({}));
+    if (info.kind === 'sd' || (info.kind === 'ollama' && info.imageModel) || info.kind === 'offline') list.push('local');
+  }
+  if (cfg.apiKey) list.push('gemini');
+  return list;
+}
 function enabled() { return providers().length > 0; }
 function remaining() {
   const today = new Date().toISOString().slice(0, 10);
@@ -148,7 +158,7 @@ async function localInfo(url = cfg.localUrl, fresh = false) {
 }
 
 async function embellishOllama(info, { pngBase64, mode = 'embellish', ...ctx }) {
-  if (!info.imageModel) throw Object.assign(new Error('Ollama est bien là, mais n\'a pas de modèle pour dessiner. Sur le serveur : ollama pull x/z-image-turbo'), { status: 400 });
+  if (!info.imageModel) throw Object.assign(new Error('L\'IA de la maison (Ollama) sait relire les textes, mais pas dessiner : Ollama ne fait plus d\'images sur Linux depuis août 2026. Pour les dessins, choisissez « Payant » (Gemini).'), { status: 400 });
   const body = {
     model: info.imageModel, prompt: buildPrompt({ mode, ...ctx }), stream: false, width: 1024, height: 576,
     ...(pngBase64 && mode !== 'create' ? { images: [pngBase64, ...(ctx.refs || []).map((r) => r.data)] } : (ctx.refs || []).length ? { images: ctx.refs.map((r) => r.data) } : {}),
@@ -271,7 +281,7 @@ async function testLocal(url) {
   const info = await localInfo(url, true);
   if (info.kind === 'ollama') {
     const parts = [`Ollama répond (${info.models.length} modèle${info.models.length > 1 ? 's' : ''}).`];
-    parts.push(info.imageModel ? `Dessins : ${info.imageModel}.` : 'Aucun modèle pour dessiner : installez-en un sur le serveur (ollama pull x/z-image-turbo).');
+    parts.push(info.imageModel ? `Dessins : ${info.imageModel} (expérimental).` : 'Dessins : non (Ollama ne crée plus d\'images sur Linux pour l\'instant).');
     parts.push(info.textModel ? `Relecture du texte : ${info.textModel} (gratuite).` : 'Aucun modèle de texte pour la relecture.');
     return { ok: true, message: parts.join(' ') };
   }
@@ -280,4 +290,4 @@ async function testLocal(url) {
   return { ok: false, message: 'Aucune réponse à cette adresse depuis BookIt. Vérifiez l\'adresse et le port. Si l\'IA tourne sur ce même serveur, elle doit écouter sur le réseau de la maison et pas seulement sur 127.0.0.1 (pour Ollama : OLLAMA_HOST=0.0.0.0).' };
 }
 
-module.exports = { localInfo, ollamaText, testGemini, testLocal, cfg, enabled, providers, remaining, embellish, buildPrompt, STYLES };
+module.exports = { imageProviders, localInfo, ollamaText, testGemini, testLocal, cfg, enabled, providers, remaining, embellish, buildPrompt, STYLES };

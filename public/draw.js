@@ -763,7 +763,7 @@
         h('p', { class: 'muted' }, 'Votre dessin reste sauvegardé : rien n\'est remplacé sans votre accord.'),
         h('div', { class: 'chips' }, modeBtns),
         askBox,
-        characters.length ? h('div', {}, h('b', {}, 'Qui doit apparaître ? '), h('span', { class: 'muted' }, 'L\'IA les dessinera exactement comme vos modèles.'), h('div', { class: 'chips' }, refBtns)) : null,
+        characters.length ? h('div', {}, h('b', {}, 'Qui doit apparaître ? '), h('span', { class: 'muted' }, 'Ceux que vous cochez seront dans l\'image, dessinés comme vos modèles (un décor devient le fond).'), h('div', { class: 'chips' }, refBtns)) : null,
         aiProviders.length > 1 ? h('div', {}, h('b', {}, 'Quelle IA ?'), h('div', { class: 'chips' }, provBtns)) : null,
         h('b', {}, 'Quel style ?'), h('div', { class: 'chips' }, styleBtns),
         h('div', { class: 'modal-choices' }, originalBox, h('div', {}, h('b', {}, 'Proposition de l\'IA'), result)),

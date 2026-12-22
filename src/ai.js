@@ -72,6 +72,11 @@ function refLines(refs, mode) {
   lines.push('Whenever one of these appears in the result, draw it EXACTLY as in its reference image: same species or kind, same face, body shape, colors, clothes and accessories. Do not replace it with another animal or character.');
   const heroIdx = refs.findIndex((r) => r.label === 'the hero of the book');
   if (heroIdx >= 0) lines.push(`In the author's text, "il", "elle" or the hero's name refers to the hero shown in reference image ${heroIdx + 1}.`);
+  // Ce que l'auteur a coché doit VRAIMENT être dans l'image (y compris en mode « embellir »).
+  const must = refs.map((r, i) => (r.label.startsWith('a setting')
+    ? `the place from reference image ${i + 1}${r.name ? ` ("${r.name}")` : ''} as the background of the scene, clearly recognizable`
+    : `${r.label.replace(/^(a|an) /, 'the ')}${r.name ? ` "${r.name}"` : ''} from reference image ${i + 1}, clearly visible`));
+  lines.push(`The author explicitly chose what must appear in the final image. It MUST contain all of these: ${must.join('; ')}. If one of them is not in the current drawing yet, add it to the scene in a natural way.`);
   if (mode !== 'create') lines.push(`The last image (number ${refs.length + 1}) is the current drawing to work on.`);
   return lines;
 }
@@ -98,7 +103,8 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
       'This is a hand-drawn illustration made by a beginner for her own children\'s picture book.',
       'Redraw it as a polished, professional children\'s book illustration.',
       'Keep exactly the same characters, composition, poses, proportions, colors and charm,',
-      'so the artist clearly recognizes her own drawing. Do not add new characters or objects.', styleLine,
+      'so the artist clearly recognizes her own drawing.',
+      refs && refs.length ? 'Apart from the characters and places the author chose above, do not add anything new.' : 'Do not add new characters or objects.', styleLine,
     ];
     if (instruction) lines.push(`Extra wish from the author (in French): "${instruction}".`);
   }

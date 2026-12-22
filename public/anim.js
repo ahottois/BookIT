@@ -452,8 +452,9 @@
       // Niveau du micro, pour voir que ça enregistre.
       const actx = new AudioContext(); const an = actx.createAnalyser(); an.fftSize = 512;
       actx.createMediaStreamSource(stream).connect(an);
-      const lvl = new Uint8Array(an.fftSize); let raf = 0;
-      (function tick() { an.getByteTimeDomainData(lvl); let m = 0; for (const v of lvl) m = Math.max(m, Math.abs(v - 128)); meter.firstChild.style.width = `${Math.min(100, m * 1.6)}%`; raf = requestAnimationFrame(tick); })();
+      const lvl = new Uint8Array(an.fftSize); let raf = 0, peak = 0;
+      (function tick() { an.getByteTimeDomainData(lvl); let m = 0; for (const v of lvl) m = Math.max(m, Math.abs(v - 128)); if (rec) peak = Math.max(peak, m); meter.firstChild.style.width = `${Math.min(100, m * 1.6)}%`; raf = requestAnimationFrame(tick); })();
+      const micName = (stream.getAudioTracks()[0] || {}).label || 'micro';
       show();
       function show() {
         const s = list[i];
@@ -472,7 +473,8 @@
         stopPreview();
         recB.disabled = true; prevB.disabled = nextB.disabled = true;
         for (const n of ['3', '2', '1']) { info.textContent = `Prête ? ${n}…`; await new Promise((r) => setTimeout(r, 700)); }
-        chunks = [];
+        chunks = []; peak = 0;
+        if (actx.state === 'suspended') await actx.resume();
         rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
         rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
         rec.onstop = upload;
@@ -488,17 +490,36 @@
       async function upload() {
         const s = list[i]; const type = (rec.mimeType || mime || 'audio/webm').split(';')[0];
         rec = null; recB.classList.remove('on'); recB.textContent = '⏺️ Enregistrer cette page';
+        const blob = new Blob(chunks, { type });
+        // On vérifie que l'enregistrement contient vraiment du son avant de le garder.
+        let dur = 0;
+        try { dur = (await actx.decodeAudioData(await blob.arrayBuffer())).duration; } catch (e) { console.error('[ma voix] décodage', e); }
+        if (!blob.size || !dur) { recB.disabled = false; show(); info.textContent = '😕 L\'enregistrement est vide ou illisible. Réessayez (navigateur conseillé : Chrome ou Edge).'; return; }
+        if (peak < 4) { recB.disabled = false; show(); info.textContent = `🔇 Je n'ai rien entendu : le micro « ${micName} » est peut-être coupé ou ce n'est pas le bon. Vérifiez-le dans les réglages du PC, puis réessayez.`; return; }
         info.textContent = '💾 Enregistrement…';
         try {
-          const r = await fetch(`/api/books/${book.id}/myvoice/${sceneKey(s)}`, { method: 'PUT', headers: { 'Content-Type': type }, body: new Blob(chunks, { type }) });
+          const r = await fetch(`/api/books/${book.id}/myvoice/${sceneKey(s)}`, { method: 'PUT', headers: { 'Content-Type': type }, body: blob });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur');
           myVoice = await fetch(`/api/books/${book.id}/myvoice`).then((x) => x.json());
           recB.disabled = false; show();
-          info.textContent = '✅ Enregistré ! Réécoutez, ou passez à la page suivante.';
+          info.textContent = `✅ Enregistré (${Math.round(dur)} s) ! Touchez « Réécouter », ou passez à la page suivante.`;
         } catch (e) { recB.disabled = false; show(); info.textContent = '😕 ' + e.message; }
       }
-      function stopPreview() { if (preview) { preview.pause(); preview = null; } }
-      function listen() { stopPreview(); const u = myVoice[sceneKey(list[i])]; if (u) { preview = new Audio(u); preview.play(); } }
+      function stopPreview() { if (preview) { try { preview.stop(); } catch { /* fini */ } preview = null; } }
+      // Réécouter : on lit le son par la carte son de la page (plus fiable qu'un lecteur audio pour ces fichiers).
+      async function listen() {
+        stopPreview();
+        const u = myVoice[sceneKey(list[i])]; if (!u) return;
+        try {
+          if (actx.state === 'suspended') await actx.resume();
+          const r = await fetch(u); if (!r.ok) throw new Error(`fichier introuvable (${r.status})`);
+          const buf = await actx.decodeAudioData(await r.arrayBuffer());
+          const src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination);
+          src.onended = () => { if (preview === src) { preview = null; info.textContent = '✅ Cette page est enregistrée.'; } };
+          src.start(); preview = src;
+          info.textContent = `🔊 Lecture de votre voix (${Math.round(buf.duration)} s)… Pas de son ? Vérifiez le volume du PC.`;
+        } catch (e) { console.error('[ma voix] lecture', e); info.textContent = '😕 Impossible de relire cet enregistrement : ' + e.message; }
+      }
       async function remove() {
         await fetch(`/api/books/${book.id}/myvoice/${sceneKey(list[i])}`, { method: 'DELETE' });
         myVoice = await fetch(`/api/books/${book.id}/myvoice`).then((x) => x.json()); show();

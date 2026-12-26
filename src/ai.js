@@ -2,6 +2,7 @@
 // Embellissement d'un dessin par l'IA (Google Gemini, « Nano Banana »).
 // Les réglages se font dans la page « Réglages » de BookIt (le fichier .env sert de valeur par défaut).
 const { getSetting } = require('./db');
+const { ageInfo } = require('../public/ages');
 
 const API_KEY_DEFAULT = process.env.GEMINI_API_KEY || '';
 const MODEL = process.env.BOOKIT_AI_MODEL || 'gemini-nano-banana-2.1';
@@ -57,9 +58,18 @@ function remaining() {
 //  - embellish : rendre le dessin plus soigné, sans rien changer d'autre ;
 //  - edit      : modifier le dessin selon une consigne écrite (« ajoute-lui un chapeau rouge ») ;
 //  - create    : créer une image à partir d'une description seule.
+// Le type de livre et le ton demandés à l'IA dépendent de l'âge des lecteurs.
+const AUDIENCE = {
+  enfant: { book: 'children\'s picture book', readers: 'children', tone: 'Friendly, gentle and reassuring, suitable for young children.' },
+  ado: { book: 'illustrated book for teenagers', readers: 'teenagers', tone: 'Expressive and engaging, not childish, suitable for teenagers.' },
+  adulte: { book: 'illustrated book for adults', readers: 'adults', tone: 'Refined and expressive, not childish, tasteful and suitable for a general audience.' },
+};
+const article = (s) => `${/^[aeiou]/.test(s) ? 'an' : 'a'} ${s}`;
+const audience = (age) => AUDIENCE[ageInfo(age).public];
+
 function contextLines({ kind, heroName, heroDesc, age, note }) {
   const lines = [];
-  if (age) lines.push(`The book is for children aged ${age.replace('à', 'to').replace('ans', 'years')}.`);
+  if (age) lines.push(`The book is for ${audience(age).readers} aged ${age.replace('à', 'to').replace('ans', 'years')}.`);
   if (kind === 'hero' && (heroName || heroDesc)) {
     lines.push(`The image shows the hero of the book${heroName ? `, named ${heroName}` : ''}.`);
     if (heroDesc) lines.push(`Description of the hero by the author (in French): "${heroDesc.slice(0, 500)}".`);
@@ -92,17 +102,18 @@ function refLines(refs, mode) {
 }
 
 function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
+  const { book, tone } = audience(ctx.age);
   const styleLine = style === 'garder' ? '' : `Style: ${STYLES[style] || STYLES.aquarelle}.`;
   let lines;
   if (mode === 'create') {
     lines = [
-      'Create a polished, professional illustration for a children\'s picture book.',
+      `Create a polished, professional illustration for ${article(book)}.`,
       `What to draw, as described by the author (in French): "${instruction}".`,
-      'Friendly, gentle and reassuring, suitable for young children.', styleLine,
+      tone, styleLine,
     ];
   } else if (mode === 'edit') {
     lines = [
-      'This is an illustration for a children\'s picture book, made by its author.',
+      `This is an illustration for ${article(book)}, made by its author.`,
       `Change it as the author asks (in French): "${instruction}".`,
       'Change only what is asked. Keep everything else the same: characters, composition, colors and drawing style,',
       'so the author still recognizes her own drawing.',
@@ -110,8 +121,8 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
     if (style !== 'garder') lines.push(styleLine);
   } else {
     lines = [
-      'This is a hand-drawn illustration made by a beginner for her own children\'s picture book.',
-      'Redraw it as a polished, professional children\'s book illustration.',
+      `This is a hand-drawn illustration made by a beginner for her own ${book}.`,
+      ageInfo(ctx.age).public === 'enfant' ? 'Redraw it as a polished, professional children\'s book illustration.' : `Redraw it as a polished, professional illustration for ${article(book)}.`,
       'Keep exactly the same characters, composition, poses, proportions, colors and charm,',
       'so the artist clearly recognizes her own drawing.',
       refs && refs.length ? 'Apart from the characters and places the author chose above, do not add anything new.' : 'Do not add new characters or objects.', styleLine,
@@ -220,11 +231,11 @@ async function embellishLocal(args) {
   if (info.kind === 'other') throw Object.assign(new Error('L\'adresse de l\'IA de la maison n\'est ni Stable Diffusion ni Ollama (⚙️ Réglages).'), { status: 400 });
   return embellishSD(args);
 }
-async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs }) {
+async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs, age }) {
   const prompt = [
     instruction || '',
     ...(refs || []).map((r) => [r.name, r.desc].filter(Boolean).join(': ')),
-    'children\'s picture book illustration, professional, polished, clean outlines, white background',
+    `${audience(age).book} illustration, professional, polished, clean outlines, white background`,
     style === 'garder' ? '' : (LOCAL_STYLE_WORDS[style] || LOCAL_STYLE_WORDS.aquarelle),
     kind === 'hero' && heroDesc ? `character: ${heroDesc}` : '',
   ].filter(Boolean).join(', ');

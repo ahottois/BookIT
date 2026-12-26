@@ -4,10 +4,10 @@ const crypto = require('node:crypto');
 const { getBook, listPages, getSetting, setSetting } = require('./db');
 const { measurePageTexts } = require('./pdf');
 const ai = require('./ai');
+const { ageInfo } = require('../public/ages');
 
 const TEXT_MODEL = process.env.BOOKIT_TEXT_MODEL || 'gemini-3.1-flash-lite';
 const BASE = process.env.BOOKIT_GEMINI_BASE || 'https://generativelanguage.googleapis.com';
-const MAX_WORDS = { '2 à 4 ans': 25, '4 à 6 ans': 45, '6 à 8 ans': 70 };
 
 const words = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 
@@ -23,17 +23,18 @@ function freeChecks(bookId) {
   if (!book.author) add(null, 'info', 'Votre nom n\'est pas encore indiqué : il apparaîtra sur la couverture.');
   if (!cover || !cover.hasDrawing) add(null, 'warn', 'La couverture n\'a pas encore de dessin.');
   if (!pages.length) { add(null, 'warn', 'Le livre n\'a pas encore de pages (étape 4).'); return out; }
-  const limit = MAX_WORDS[book.age] || 60;
+  const limit = ageInfo(book.age).words;
+  const forKids = ageInfo(book.age).public === 'enfant';
   const measures = measurePageTexts(pages.map((p) => p.text));
   pages.forEach((p, i) => {
     const n = i + 1;
     const w = words(p.text);
     if (!w) add(n, 'warn', 'Cette page n\'a pas encore de texte.');
     if (!p.hasDrawing) add(n, 'warn', 'Cette page n\'a pas encore d\'illustration.');
-    if (w > limit) add(n, 'info', `${w} mots : c'est beaucoup pour des enfants de ${book.age || 'cet âge'} (idéalement moins de ${limit}). On peut couper la page en deux.`);
+    if (w > limit) add(n, 'info', `${w} mots : c'est beaucoup pour ${forKids ? `des enfants de ${book.age || 'cet âge'}` : 'une seule page'} (idéalement moins de ${limit}). On peut couper la page en deux.`);
     const m = measures[i];
     if (m.overflow) add(n, 'warn', 'Le texte est trop long pour tenir sous l\'image : la fin sera coupée à l\'impression.');
-    else if (m.size && m.size < 14) add(n, 'info', `Le texte sera imprimé assez petit (${m.size} points). Un texte plus court sera plus facile à lire pour un enfant.`);
+    else if (forKids && m.size && m.size < 14) add(n, 'info', `Le texte sera imprimé assez petit (${m.size} points). Un texte plus court sera plus facile à lire pour un enfant.`);
     if (/ {2,}/.test(p.text)) add(n, 'info', 'Il y a des doubles espaces dans le texte.');
     if (p.text.trim() && !/[.!?…»"]$/.test(p.text.trim())) add(n, 'info', 'La dernière phrase n\'a pas de point final.');
   });
@@ -49,7 +50,7 @@ function freeChecks(bookId) {
 
 function buildReviewPrompt(book, pages) {
   return [
-    'Tu es un relecteur bienveillant d\'albums jeunesse en français. L\'autrice est débutante : sois encourageant, précis et bref.',
+    `Tu es un relecteur bienveillant ${{ enfant: 'd\'albums jeunesse', ado: 'de livres illustrés pour adolescents', adulte: 'de livres illustrés pour adultes' }[ageInfo(book.age).public]} en français. L\'autrice est débutante : sois encourageant, précis et bref.`,
     `Âge visé : ${book.age || 'non précisé'}. Héros : ${book.heroName || 'non précisé'}.`,
     'Pour chaque page qui en a besoin :',
     '- "corrected" : le texte avec UNIQUEMENT les fautes d\'orthographe, de grammaire, de conjugaison et de ponctuation corrigées. Garde ses mots, son style et sa longueur. Ne mets "corrected" que s\'il y a au moins une faute.',

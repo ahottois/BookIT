@@ -120,6 +120,12 @@ choisis selon le texte, ou à la main pour chaque page dans l'atelier des pages.
 « 🎬 Enregistrer en vidéo » en fait un fichier vidéo à garder ou à partager (sans la voix).
 Tout se fait sur le PC : c'est gratuit.
 
+## Âge des lecteurs
+
+À l'étape 1, on choisit une tranche d'âge, de « 2 à 4 ans » jusqu'à « 18 à 99 ans ». Elle règle la longueur de
+texte conseillée par page, la vérification du livre et les consignes données à l'IA (enfants, adolescents ou adultes).
+La liste se trouve dans `public/ages.js`.
+
 ## Vérifier mon livre
 
 Le bouton « 🔍 Vérifier mon livre » (en haut des étapes) liste gratuitement ce qu'il reste à faire :

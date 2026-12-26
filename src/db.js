@@ -32,6 +32,14 @@ db.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS pages_book ON pages(book_id, kind, idx);
+  CREATE TABLE IF NOT EXISTS comments (
+    id TEXT PRIMARY KEY,
+    book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+    author TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS comments_book ON comments(book_id, created_at);
   CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `);
 
@@ -56,6 +64,7 @@ function listBooks() {
     b.progress = progress(b.id);
     const cover = db.prepare("SELECT id, has_drawing FROM pages WHERE book_id = ? AND kind = 'cover'").get(b.id);
     b.coverId = cover && cover.has_drawing ? cover.id : null;
+    b.commentCount = db.prepare('SELECT COUNT(*) AS n FROM comments WHERE book_id = ?').get(b.id).n;
     return b;
   });
 }
@@ -231,6 +240,25 @@ function removeDrawingFiles(pageId) {
   for (const layer of LAYERS) fs.rmSync(drawingPath(pageId, layer), { force: true });
 }
 
+// Commentaires des lecteurs. Ils ne changent pas la date de modification du livre.
+const COMMENT_MAX = 2000;
+const COMMENT_AUTHOR_MAX = 60;
+function listComments(bookId) {
+  return db.prepare('SELECT * FROM comments WHERE book_id = ? ORDER BY created_at, rowid').all(bookId)
+    .map((c) => ({ id: c.id, author: c.author, text: c.text, createdAt: c.created_at }));
+}
+function insertComment(bookId, author, text, createdAt) {
+  db.prepare('INSERT INTO comments (id, book_id, author, text, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(newId(), bookId, author.trim().slice(0, COMMENT_AUTHOR_MAX), text.trim().slice(0, COMMENT_MAX), createdAt);
+}
+function addComment(bookId, author, text) {
+  insertComment(bookId, author, text, now());
+  return listComments(bookId);
+}
+function deleteComment(bookId, commentId) {
+  return db.prepare('DELETE FROM comments WHERE id = ? AND book_id = ?').run(commentId, bookId).changes > 0;
+}
+
 // ----- Exporter / réimporter un livre entier (un seul fichier .bookit, en JSON) -----
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 function exportBook(id) {
@@ -243,7 +271,7 @@ function exportBook(id) {
     if (p.has_drawing) for (const l of LAYERS) { const f = drawingPath(p.id, l); if (fs.existsSync(f)) layers[l] = fs.readFileSync(f).toString('base64'); }
     return { id: p.id, kind: p.kind, idx: p.idx, part: p.part, text: p.text, imageDesc: p.image_desc, layers };
   });
-  return { format: 'bookit', version: 1, exportedAt: now(), book: data, pages };
+  return { format: 'bookit', version: 1, exportedAt: now(), book: data, pages, comments: listComments(id) };
 }
 function importBook(file) {
   if (!file || file.format !== 'bookit' || !file.book || !Array.isArray(file.pages)) throw new Error('Ce fichier n\'est pas un livre BookIt.');
@@ -269,6 +297,11 @@ function importBook(file) {
         .run(pid, id, p.kind, Number.isInteger(p.idx) ? p.idx : 0, str(p.part, 20), str(p.text, 2000), str(p.imageDesc, 2000), has, t);
     }
     for (const kind of ['cover', 'hero']) if (!kinds[kind]) db.prepare('INSERT INTO pages (id, book_id, kind, idx, updated_at) VALUES (?, ?, ?, 0, ?)').run(newId(), id, kind, t);
+    for (const c of (Array.isArray(file.comments) ? file.comments : []).slice(0, 2000)) {
+      if (!c || typeof c.text !== 'string' || !c.text.trim()) continue;
+      const d = new Date(c.createdAt);
+      insertComment(id, typeof c.author === 'string' ? c.author : '', c.text, Number.isNaN(d.getTime()) ? t : d.toISOString());
+    }
     db.exec('COMMIT');
   } catch (e) {
     try { db.exec('ROLLBACK'); } catch { /* rien */ }
@@ -315,4 +348,5 @@ module.exports = {
   db, DB_PATH, DATA_DIR, IMAGE_DIR, listBooks, getBook, createBook, updateBook, deleteBook,
   listPages, getPage, updatePage, setPageCount, reorderPages, insertPageAfter, deletePage,
   saveDrawing, drawingPath, progress, getSetting, setSetting, createAsset, exportBook, importBook,
+  listComments, addComment, deleteComment,
 };

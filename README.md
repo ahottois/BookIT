@@ -9,6 +9,12 @@ Il s'installe sur votre propre serveur et ne sert que dans le réseau de la mais
 - Un PDF A4 paysage prêt à imprimer à la maison.
 - Une sauvegarde automatique chaque nuit à 3 h (les 14 dernières sont gardées).
 
+## Lire et commenter
+
+BookIt s'ouvre en mode lecture : on y voit les livres, on les lit et on peut laisser un commentaire (« 💬 Commenter »).
+Pour écrire ou dessiner, touchez « ✏️ Écrire et modifier » en haut à droite.
+Les commentaires sont visibles par toute la maison, sans mot de passe, et suivent le livre quand on l'exporte.
+
 ## Installation sur Debian
 
 Il vous faut un accès au serveur en ligne de commande (SSH) avec `sudo`.

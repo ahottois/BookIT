@@ -238,3 +238,11 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .read-tile .cover { cursor: pointer; }
 .read-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
+
+/* 💬 Commentaires */
+.comment-book { display: grid; grid-template-columns: minmax(160px, 280px) 1fr; gap: 22px; align-items: center; }
+@media (max-width: 600px) { .comment-book { grid-template-columns: 1fr; } }
+.comment { background: #faf6f0; border-radius: 14px; padding: 12px 16px; margin-bottom: 12px; }
+.comment-head { display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap; }
+.comment-head .muted { font-size: .9rem; flex: 1; }
+.comment p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

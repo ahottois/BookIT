@@ -215,6 +215,21 @@ api.post('/trash/:id/restore', (req, res) => {
     res.json(b);
   } catch (e) { res.status(400).json({ error: 'Ce livre n\'a pas pu être récupéré.' }); }
 });
+// Commentaires sur un livre : ouverts à toute la maison, comme la lecture.
+api.get('/books/:id/comments', (req, res) => {
+  if (bookOr404(req, res)) res.json(store.listComments(req.params.id));
+});
+api.post('/books/:id/comments', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  const { author, text } = req.body || {};
+  if (typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'Écrivez d\'abord votre commentaire.' });
+  res.json(store.addComment(req.params.id, typeof author === 'string' ? author : '', text));
+});
+api.delete('/books/:id/comments/:commentId', (req, res) => {
+  if (!bookOr404(req, res)) return;
+  store.deleteComment(req.params.id, req.params.commentId); // déjà supprimé ailleurs : rien à signaler
+  res.json(store.listComments(req.params.id));
+});
 api.post('/books/:id/page-count', (req, res) => {
   if (!bookOr404(req, res)) return;
   res.json(store.setPageCount(req.params.id, Number(req.body.count) || 12));

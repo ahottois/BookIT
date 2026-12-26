@@ -74,9 +74,9 @@
   function topbar(extra) {
     saver.el = h('span', { class: 'save-state' });
     return h('div', { class: 'topbar' },
-      h('div', { class: 'brand', onclick: () => go('#/') }, '📖 BookIt'),
+      h('div', { class: 'brand', onclick: () => go('#/ecrire') }, '📖 BookIt'),
       h('div', { class: 'spacer' }), saver.el, extra || null,
-      h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/lire') }, '📚 Lecture'),
+      h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/') }, '📚 Lecture'),
       h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/reglages') }, '⚙️ Réglages'));
   }
 
@@ -92,13 +92,18 @@
     h('div', { class: 'logo' }, '⚙️'), h('h1', {}, 'Réglages'),
     h('p', { class: 'muted' }, 'Les réglages (clé Gemini, limite d\'essais payants) sont protégés par le mot de passe.'),
     pwd, h('div', { style: 'height:14px' }), h('button', { class: 'btn-main', type: 'submit', style: 'width:100%' }, 'Entrer'), err,
-    h('div', { style: 'height:10px' }), h('button', { class: 'btn-ghost', type: 'button', style: 'width:100%', onclick: () => go('#/') }, '← Retour aux livres'));
+    h('div', { style: 'height:10px' }), h('button', { class: 'btn-ghost', type: 'button', style: 'width:100%', onclick: () => go('#/ecrire') }, '← Retour aux livres'));
     $app.replaceChildren(form);
     pwd.focus();
   }
 
   // ---------- Écran : lecture (sans mot de passe, pour toute la maison) ----------
-  async function viewReading(loggedIn) {
+  function readingTopbar(editHash) {
+    return h('div', { class: 'topbar' },
+      h('div', { class: 'brand', onclick: () => go('#/') }, '📖 BookIt'), h('div', { class: 'spacer' }),
+      h('button', { class: 'btn-main btn-small', onclick: () => go(editHash) }, '✏️ Écrire et modifier'));
+  }
+  async function viewReading() {
     const books = (await api('/books')).filter((b) => b.progress && (b.progress.written > 0 || b.coverId));
     const shelf = h('div', { class: 'shelf' }, books.map((b) => h('div', { class: 'book-tile read-tile' },
       h('div', { class: 'cover', role: 'button', tabindex: 0, onclick: () => openReader(b.id) }, b.coverId ? thumbImgs(b.coverId) : '📘'),
@@ -107,11 +112,10 @@
         b.author ? h('div', { class: 'muted', style: 'font-size:.9rem' }, `par ${b.author}`) : null,
         h('div', { class: 'read-actions' },
           h('button', { class: 'btn-main btn-small', onclick: () => openReader(b.id) }, '🎞️ Lire le livre animé'),
-          h('a', { class: 'btn btn-ghost btn-small', href: `/api/books/${b.id}/pdf`, target: '_blank', rel: 'noopener' }, '📄 Livre à imprimer'))))));
+          h('a', { class: 'btn btn-ghost btn-small', href: `/api/books/${b.id}/pdf`, target: '_blank', rel: 'noopener' }, '📄 Livre à imprimer'),
+          h('button', { class: 'btn-ghost btn-small', onclick: () => go(commentsHash(b.id)) }, commentsLabel(b.commentCount)))))));
     $app.replaceChildren(
-      h('div', { class: 'topbar' },
-        h('div', { class: 'brand', onclick: () => go('#/lire') }, '📖 BookIt'), h('div', { class: 'spacer' }),
-        h('button', { class: 'btn-main btn-small', onclick: () => go('#/') }, '✏️ Écrire et modifier')),
+      readingTopbar('#/ecrire'),
       h('div', { class: 'wrap' },
         h('h1', {}, '📚 Nos livres'),
         h('p', { class: 'muted' }, books.length ? 'Touchez un livre pour le lire, avec les images qui bougent et la voix qui raconte.' : 'Il n\'y a pas encore de livre à lire. Ils apparaîtront ici dès qu\'ils auront du texte.'),
@@ -120,6 +124,61 @@
   async function openReader(id) {
     const data = await api(`/books/${id}`);
     window.AnimBook.open({ book: data.book, pages: data.pages, effects: data.book.effects, readOnly: true });
+  }
+
+  // ---------- Écran : commentaires sur un livre ----------
+  const commentsHash = (id) => `#/lire/${id}/commentaires`;
+  const commentsLabel = (n) => (n ? `💬 ${n} commentaire${n > 1 ? 's' : ''}` : '💬 Commenter');
+  // Le prénom est retenu sur cet appareil ; sans stockage (navigation privée), on le redemande.
+  const readerName = {
+    get() { try { return localStorage.getItem('bookit-prenom') || ''; } catch { return ''; } },
+    set(v) { try { localStorage.setItem('bookit-prenom', v); } catch { /* tant pis */ } },
+  };
+  async function viewComments(id) {
+    const [{ book, pages }, first] = await Promise.all([api(`/books/${id}`), api(`/books/${id}/comments`)]);
+    const cover = pages.find((p) => p.kind === 'cover');
+    const title = h('h2', {});
+    const list = h('div');
+    const draw = (comments) => {
+      title.textContent = comments.length ? commentsLabel(comments.length) : '💬 Commentaires';
+      list.replaceChildren(...(comments.length ? comments.map((c) => h('div', { class: 'comment' },
+        h('div', { class: 'comment-head' },
+          h('b', {}, c.author || 'Quelqu\'un de la maison'),
+          h('span', { class: 'muted' }, new Date(c.createdAt).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short' })),
+          h('button', { class: 'btn-ghost btn-small', title: 'Supprimer ce commentaire', 'aria-label': 'Supprimer ce commentaire', onclick: async () => {
+            if (!confirm('Supprimer ce commentaire ?')) return;
+            try { draw(await api(`/books/${id}/comments/${c.id}`, { method: 'DELETE' })); } catch (e) { toast('😕 ' + e.message); }
+          } }, '🗑')),
+        h('p', {}, c.text))) : [h('p', { class: 'muted' }, 'Pas encore de commentaire. Soyez la première personne à en laisser un !')]));
+    };
+    draw(first);
+
+    const name = h('input', { type: 'text', id: 'comment-name', maxlength: 60, placeholder: 'Votre prénom', value: readerName.get() });
+    const text = h('textarea', { id: 'comment-text', rows: 3, maxlength: 2000, placeholder: 'Ce que vous avez aimé, une idée, un petit mot…' });
+    const send = h('button', { class: 'btn-main', type: 'submit' }, 'Publier le commentaire');
+    const form = h('form', { onsubmit: async (e) => {
+      e.preventDefault();
+      if (!text.value.trim()) { toast('Écrivez d\'abord votre commentaire.'); text.focus(); return; }
+      send.disabled = true;
+      try {
+        draw(await api(`/books/${id}/comments`, { method: 'POST', body: { author: name.value, text: text.value } }));
+        readerName.set(name.value.trim()); text.value = ''; toast('Merci pour votre commentaire ! 💛');
+      } catch (ex) { toast('😕 Commentaire non publié : ' + ex.message); }
+      finally { send.disabled = false; }
+    } },
+    h('label', { for: 'comment-name' }, 'Votre prénom'), name,
+    h('label', { for: 'comment-text' }, 'Votre commentaire'), text,
+    h('div', { style: 'margin-top:14px' }, send));
+
+    $app.replaceChildren(readingTopbar(resumeHash(book)), h('div', { class: 'wrap', style: 'max-width:860px' },
+      h('p', {}, h('button', { class: 'btn-ghost btn-small', onclick: () => go('#/') }, '← Tous les livres')),
+      h('div', { class: 'card comment-book' },
+        thumb(cover, '📘'),
+        h('div', {},
+          h('h1', {}, book.title || 'Livre sans titre'),
+          book.author ? h('p', { class: 'muted' }, `par ${book.author}`) : null,
+          h('button', { class: 'btn-main btn-small', onclick: () => openReader(id) }, '🎞️ Lire le livre animé'))),
+      h('div', { class: 'card' }, title, list, form)));
   }
 
   // ---------- Écran : ma bibliothèque ----------
@@ -137,7 +196,8 @@
           h('div', { class: 'title' }, b.title || 'Livre sans titre'),
           h('div', { class: 'muted', style: 'font-size:.9rem' }, progressText(b.progress)),
           h('div', { class: 'progress' }, h('div', { style: `width:${b.progress.percent}%` })),
-          h('a', { class: 'export-link', href: `/api/books/${b.id}/export`, title: 'Enregistrer tout le livre dans un fichier (pour le garder, l\'envoyer ou le réimporter)', onclick: (e) => e.stopPropagation() }, '💾 Exporter')))));
+          h('a', { class: 'export-link', href: `/api/books/${b.id}/export`, title: 'Enregistrer tout le livre dans un fichier (pour le garder, l\'envoyer ou le réimporter)', onclick: (e) => e.stopPropagation() }, '💾 Exporter'),
+          b.commentCount ? h('a', { class: 'export-link', style: 'margin-left:8px', href: commentsHash(b.id), title: 'Lire les commentaires', onclick: (e) => e.stopPropagation() }, commentsLabel(b.commentCount)) : null))));
     // Réimporter un livre exporté (fichier .bookit) : il arrive comme un nouveau livre.
     const trashBox = h('div', { style: 'margin-top:18px' });
     const fileIn = h('input', { type: 'file', accept: '.bookit,application/json', style: 'display:none', onchange: async () => {
@@ -627,7 +687,7 @@
         h('button', { class: 'btn-ghost btn-danger', onclick: async () => {
           if (!confirm('Supprimer définitivement ce livre et tous ses dessins ?')) return;
           if (!confirm('Vraiment ? (Il restera récupérable dans « Livres supprimés », en bas de la bibliothèque.)')) return;
-          await api(`/books/${id}`, { method: 'DELETE' }); go('#/');
+          await api(`/books/${id}`, { method: 'DELETE' }); go('#/ecrire');
         } }, 'Supprimer ce livre')));
     setTimeout(refreshPreview, 300);
   }
@@ -707,7 +767,7 @@
         urlMsg),
 
       voiceCard(),
-      h('button', { class: 'btn-ghost', onclick: () => go('#/') }, '← Retour à ma bibliothèque')));
+      h('button', { class: 'btn-ghost', onclick: () => go('#/ecrire') }, '← Retour à ma bibliothèque')));
 
     function voiceCard() {
       const msg = h('div', { class: 'hint', style: 'margin-top:8px;min-height:1.4em' });
@@ -735,8 +795,8 @@
     try {
       if (parts[0] === 'connexion') return viewLogin();
       const me = await fetch('/api/me').then((r) => r.json());
-      // Sans mot de passe : la lecture seule. Toute autre page demande le mot de passe.
-      if (parts[0] === 'lire') return await viewReading(me.loggedIn);
+      if (parts[0] === 'lire' && parts[1]) return await viewComments(parts[1]);
+      if (parts[0] === 'ecrire') return await viewLibrary();
       if (parts[0] === 'reglages') return me.loggedIn ? await viewSettings() : go('#/connexion');
       if (parts[0] === 'livre' && parts[1]) {
         const id = parts[1];
@@ -745,12 +805,12 @@
         const n = Number(parts[3]) || 1;
         return await [viewStep1, viewStep2, viewStep3, viewStep4, viewPages, viewStep6][Math.min(6, Math.max(1, n)) - 1](id);
       }
-      return await viewLibrary();
+      return await viewReading(); // BookIt s'ouvre en mode lecture
     } catch (e) {
       if (e.message !== 'non connecté') {
         console.error(e);
         $app.replaceChildren(topbar(), h('div', { class: 'wrap' }, h('div', { class: 'card' },
-          h('h2', {}, 'Oups, quelque chose ne va pas'), h('p', {}, e.message), h('button', { class: 'btn-main', onclick: () => go('#/') }, 'Retour à ma bibliothèque'))));
+          h('h2', {}, 'Oups, quelque chose ne va pas'), h('p', {}, e.message), h('button', { class: 'btn-main', onclick: () => go('#/ecrire') }, 'Retour à ma bibliothèque'))));
       }
     }
   }

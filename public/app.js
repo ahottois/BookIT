@@ -317,9 +317,9 @@
     stepPage(book, 1, '💡', 'L\'idée de votre livre',
       'Tout livre commence par une petite idée. Pas besoin qu\'elle soit parfaite : on pourra toujours la changer.',
       h('label', {}, 'Pour quel âge écrivez-vous ?'),
-      chipsField(book, 'age', ['2 à 4 ans', '4 à 6 ans', '6 à 8 ans']),
-      h('p', { class: 'hint' }, 'Plus l\'enfant est petit, plus les phrases sont courtes et les images importantes.'),
-      h('label', {}, 'Qu\'aimeriez-vous que l\'enfant retienne de votre histoire ?'),
+      chipsField(book, 'age', window.BookAges.AGES.map((a) => a.label)),
+      h('p', { class: 'hint' }, 'Pour les petits : des phrases courtes et de grandes images. Plus le lecteur est grand, plus le texte peut être long.'),
+      h('label', {}, 'Qu\'aimeriez-vous que le lecteur retienne de votre histoire ?'),
       h('p', { class: 'hint' }, 'Touchez une idée pour l\'ajouter, ou écrivez la vôtre.'),
       h('div', { class: 'chips' }, ideas.map((i) => h('button', { class: 'chip', type: 'button', onclick: () => {
         msg.value = msg.value ? `${msg.value.trim()} ${i.toLowerCase()}` : i; msg.dispatchEvent(new Event('input')); msg.focus();
@@ -328,7 +328,7 @@
       helpBox('Des questions pour trouver votre idée', [
         'Quelle histoire racontiez-vous à vos enfants ou petits-enfants ?',
         'Quel souvenir d\'enfance vous fait encore sourire ?',
-        'Qu\'est-ce qui fait peur, ou qui émerveille, un enfant de cet âge ?',
+        'Qu\'est-ce qui fait peur, ou qui émerveille, un lecteur de cet âge ?',
       ]),
       navRow(book, 1));
   }
@@ -340,7 +340,7 @@
     const cfg = await api('/config');
     const aiHint = cfg.ai ? h('p', { class: 'hint', style: 'margin-top:10px' }, '✨ L\'IA peut embellir votre dessin, le modifier avec vos mots (« ajoute-lui une écharpe rouge »), ou créer le héros à partir de sa description.') : null;
     stepPage(book, 2, '🦊', 'Votre héros',
-      'Le héros, c\'est celui que l\'enfant va suivre et aimer tout au long du livre.',
+      'Le héros, c\'est celui que le lecteur va suivre et aimer tout au long du livre.',
       h('div', { class: 'two-col' },
         h('div', {},
           h('label', {}, 'Comment s\'appelle-t-il ?'), bookField(book, 'heroName', { placeholder: 'Par exemple : Pico' }),
@@ -405,7 +405,7 @@
     const { book } = await loadBook(id);
     const who = book.heroName || 'votre héros';
     stepPage(book, 3, '🗺️', 'L\'histoire en trois temps',
-      'Presque toutes les histoires pour enfants suivent le même chemin : un début, un problème, une fin. Quelques phrases suffisent pour chacun.',
+      'Presque toutes les histoires suivent le même chemin : un début, un problème, une fin. Quelques phrases suffisent pour chacun.',
       h('label', { class: 'part-debut', style: 'padding:6px 14px;border-radius:12px' }, '1. Le début : ', who, ' dans son monde'),
       h('p', { class: 'hint' }, 'Où vit-il ? Que fait-il d\'habitude ?'),
       bookField(book, 'storyStart', { textarea: true, rows: 3 }),
@@ -492,10 +492,11 @@
     const counter = h('div', { class: 'counter' });
     const text = h('textarea', { rows: 4, placeholder: 'Écrivez ici le texte de cette page…', style: 'font-size:1.2rem' });
     text.value = page.text;
+    const maxWords = window.BookAges.ageInfo(book.age).words;
     const updCounter = () => {
       const words = text.value.trim() ? text.value.trim().split(/\s+/).length : 0;
-      counter.textContent = words > 60 ? `${words} mots : c'est un peu long pour une page, on peut couper en deux ?` : `${words} mot${words > 1 ? 's' : ''}`;
-      counter.classList.toggle('long', words > 60);
+      counter.textContent = words > maxWords ? `${words} mots : c'est un peu long pour une page, on peut couper en deux ?` : `${words} mot${words > 1 ? 's' : ''}`;
+      counter.classList.toggle('long', words > maxWords);
     };
     updCounter();
     let wasEmpty = !page.text.trim();

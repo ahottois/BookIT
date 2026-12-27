@@ -288,6 +288,28 @@
     draw();
     return wrap;
   }
+  // Choix tout prêts, plus « Autre chose… » qui ouvre un champ pour répondre avec ses mots.
+  function chipsOrTextField(book, key, options, placeholder) {
+    const isCustom = () => !!book[key] && !options.includes(book[key]);
+    let other = isCustom();
+    const chips = h('div', { class: 'chips' });
+    const input = h('input', { type: 'text', placeholder, 'aria-label': 'Autre chose : écrivez votre réponse', maxlength: 80 });
+    input.value = other ? book[key] : '';
+    const set = (value, delay) => {
+      book[key] = value;
+      saver.set(`book-${key}`, () => api(`/books/${book.id}`, { method: 'PATCH', body: { [key]: book[key] } }), delay);
+    };
+    const chip = (label, on, onclick) => h('button', { class: `chip${on ? ' on' : ''}`, type: 'button', onclick }, label);
+    const draw = () => {
+      chips.replaceChildren(
+        ...options.map((o) => chip(o, !other && book[key] === o, () => { other = false; set(book[key] === o ? '' : o, 50); draw(); })),
+        chip('✏️ Autre chose…', other, () => { other = !other; set(other ? input.value.trim() : '', 50); draw(); if (other) input.focus(); }));
+      input.hidden = !other;
+    };
+    input.addEventListener('input', () => set(input.value.trim()));
+    draw();
+    return h('div', {}, chips, input);
+  }
   function helpBox(title, items) { return h('div', { class: 'helpbox' }, h('h3', {}, '💡 ', title), h('ul', {}, items.map((i) => h('li', {}, i)))); }
   function example(label, text) { return h('div', { class: 'example' }, h('b', {}, label, ' '), text); }
 
@@ -344,7 +366,9 @@
       h('div', { class: 'two-col' },
         h('div', {},
           h('label', {}, 'Comment s\'appelle-t-il ?'), bookField(book, 'heroName', { placeholder: 'Par exemple : Pico' }),
-          h('label', {}, 'Qui est-il ?'), chipsField(book, 'heroKind', ['Un enfant', 'Un animal', 'Un objet magique', 'Une créature inventée']),
+          h('label', {}, 'Qui est-il ?'), chipsOrTextField(book, 'heroKind',
+            ['Un enfant', 'Un parent', 'Un grand-parent', 'Un adolescent', 'Un adulte', 'Un animal', 'Un objet magique', 'Une créature inventée'],
+            'Par exemple : une maîtresse, un pirate, un nuage…'),
           h('label', {}, 'Qu\'est-ce qu\'il aime ?'), bookField(book, 'heroLikes', { textarea: true, rows: 2, placeholder: 'Les flaques d\'eau, les crêpes, compter les étoiles…' }),
           h('label', {}, 'De quoi a-t-il peur, ou qu\'est-ce qui lui manque ?'),
           h('p', { class: 'hint' }, 'C\'est souvent ce qui fera démarrer l\'histoire !'),

@@ -186,6 +186,12 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .modal-choice span { font-size: .9rem; color: var(--soft); }
 .modal-preview { width: 100%; aspect-ratio: 1600/880; height: auto; border: 2px solid var(--line); border-radius: 12px; background: #fff; display: block; object-fit: contain; }
 .ai-wait { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--soft); padding: 14px; }
+/* Styles d'image : un petit exemple par style */
+.style-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 6px 0; }
+.style-card { flex-direction: column; align-items: stretch; justify-content: flex-start; text-align: left; gap: 4px; padding: 8px; height: auto; background: #f8f3ec; border: 3px solid transparent; border-radius: 14px; }
+.style-card img { width: 100%; aspect-ratio: 1600/880; object-fit: cover; border-radius: 8px; background: #fff; display: block; }
+.style-card span { font-size: .85rem; line-height: 1.3; color: var(--soft); }
+.style-card.on { border-color: var(--accent); background: #ffe9df; }
 .ai-btn { background: linear-gradient(135deg, #ffe1f0, #e4deff); font-weight: 700; }
 .char-list { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .char-btn { flex-direction: column; gap: 2px; padding: 4px; min-height: 0; background: #f6f0e8; font-size: .8rem; }

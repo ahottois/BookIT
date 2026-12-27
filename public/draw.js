@@ -696,7 +696,7 @@
       }
       return true;
     }
-    let aiProviders = [];
+    let aiProviders = [], httpsPort = null;
     const STYLE_CHOICES = [
       { id: 'garder', label: '🖼️ Garder mon style', hint: 'Rien ne change dans la façon de dessiner', modes: ['edit'] },
       { id: 'aquarelle', label: '🎨 Aquarelle douce', hint: 'Peinture à l\'eau, tons pâles, sans contours', img: 'styles/aquarelle.webp' },
@@ -755,37 +755,140 @@
       const ideas = h('div', { class: 'chips' });
       const askLabel = h('b', {});
       const askBox = h('div', {}, askLabel, prompt, ideas);
-      // Photo modèle (mode « créer ») : l'IA s'en inspire, elle n'est ni posée sur la page ni enregistrée.
-      let photo = null;
+      // Photo modèle (mode « créer ») : elle ne sert qu'au visage et à la corpulence. Ni posée sur la page, ni enregistrée.
+      let photo = null; // { image, face } : ce qui part à l'IA (seulement la personne choisie)
+      let photoSource = null; // la photo entière, pour changer de personne sans la reprendre
       const photoInput = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: onPhoto });
+      const phoneInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', style: 'display:none', onchange: onPhoto });
       const photoSlot = h('div', { class: 'photo-model' });
       const photoBox = h('div', {}, h('b', {}, 'Une photo comme modèle ? '),
-        h('span', { class: 'muted' }, 'Facultatif : une personne, un animal, un lieu… L\'IA s\'en inspire pour faire un vrai dessin.'), photoInput, photoSlot);
+        h('span', { class: 'muted' }, 'Facultatif. L\'IA en reprend seulement le visage et la corpulence ; la tenue, la pose et le décor viennent de votre description.'),
+        photoInput, phoneInput, photoSlot);
       function drawPhoto() {
-        const pick = (label) => h('button', { class: 'chip', onclick: () => photoInput.click() }, label);
+        const chip = (label, onclick) => h('button', { class: 'chip', onclick }, label);
+        const take = chip(photo ? '📸 Reprendre une photo' : '📸 Prendre une photo', takePhoto);
+        const pick = chip(photo ? '🖼️ Choisir une autre photo' : '🖼️ Choisir une photo', () => photoInput.click());
         photoSlot.replaceChildren(...(photo
-          ? [h('img', { src: photo, alt: 'Photo modèle' }), pick('🔄 Changer de photo'), h('button', { class: 'chip', onclick: () => { photo = null; drawPhoto(); } }, '✖️ Retirer')]
-          : [pick('📷 Choisir une photo')]));
+          ? [h('img', { src: photo.image, alt: 'Photo modèle' }), chip('👆 Changer de personne', choosePerson), take, pick, chip('✖️ Retirer', () => { photo = null; photoSource = null; drawPhoto(); })]
+          : [take, pick]));
         if (photo) {
           photoSlot.append(h('p', { class: 'muted' }, provider === 'gemini'
-            ? '☁️ La photo sera envoyée à Google (Gemini) pour créer l\'image. BookIt ne l\'enregistre pas.'
+            ? '☁️ Cette image sera envoyée à Google (Gemini) pour créer le dessin. BookIt ne l\'enregistre pas.'
             : '🏠 La photo reste dans la maison. BookIt ne l\'enregistre pas.'));
         }
       }
-      async function onPhoto() {
-        const file = photoInput.files[0]; photoInput.value = '';
+      // Recopie une partie de l'image, réduite : envoi plus rapide, et les infos cachées de la photo (lieu, date) disparaissent.
+      function copyPart(src, x, y, w, hh, max) {
+        const s = Math.min(1, max / Math.max(w, hh));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(hh * s));
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(src, x, y, w, hh, 0, 0, c.width, c.height);
+        return c;
+      }
+      async function onPhoto(e) {
+        const file = e.target.files[0]; e.target.value = '';
         if (!file) return;
         try {
           const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-          // Réduite et recopiée : envoi plus rapide, et les infos cachées de la photo (lieu, date) disparaissent.
-          const s = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
-          const c = document.createElement('canvas');
-          c.width = Math.max(1, Math.round(bitmap.width * s)); c.height = Math.max(1, Math.round(bitmap.height * s));
-          const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bitmap, 0, 0, c.width, c.height);
-          photo = c.toDataURL('image/jpeg', 0.9);
-          info.textContent = '';
-        } catch { info.textContent = '😕 Cette photo ne peut pas être ouverte. Essayez une photo en JPG ou PNG.'; }
-        drawPhoto();
+          photoSource = copyPart(bitmap, 0, 0, bitmap.width, bitmap.height, 2600);
+        } catch { info.textContent = '😕 Cette photo ne peut pas être ouverte. Essayez une photo en JPG ou PNG.'; return; }
+        info.textContent = '';
+        choosePerson();
+      }
+      // Qui sert de modèle ? On touche le visage ; seul le cadre autour de cette personne est envoyé.
+      function choosePerson() {
+        const src = photoSource, PW = src.width, PH = src.height;
+        let face = null, size = 0.85; // size : hauteur du cadre, en part de la photo
+        const view = copyPart(src, 0, 0, PW, PH, 1100);
+        const frame = h('div', { class: 'pick-frame', style: 'display:none' }, h('i', {}));
+        const zone = h('div', { class: 'pick-zone' }, view, frame);
+        const box = () => { // cadre tout en hauteur, visage vers le haut pour garder la silhouette
+          const fh = size * PH, fw = fh * 0.6;
+          const x0 = Math.max(0, face.x - fw / 2), y0 = Math.max(0, face.y - fh * 0.2);
+          return { x: x0, y: y0, w: Math.min(PW, face.x + fw / 2) - x0, h: Math.min(PH, face.y + fh * 0.8) - y0 };
+        };
+        function drawFrame() {
+          frame.style.display = face ? '' : 'none';
+          sizeRow.style.visibility = face ? 'visible' : 'hidden';
+          okBtn.disabled = !face;
+          if (!face) return;
+          const b = box();
+          Object.assign(frame.style, { left: `${(b.x / PW) * 100}%`, top: `${(b.y / PH) * 100}%`, width: `${(b.w / PW) * 100}%`, height: `${(b.h / PH) * 100}%` });
+          Object.assign(frame.firstChild.style, { left: `${((face.x - b.x) / b.w) * 100}%`, top: `${((face.y - b.y) / b.h) * 100}%` });
+        }
+        const resize = (f) => { size = Math.max(0.15, Math.min(1.25, size * f)); drawFrame(); };
+        const sizeRow = h('div', { class: 'chips' },
+          h('button', { class: 'chip', onclick: () => resize(1 / 1.2) }, '➖ Cadre plus petit'),
+          h('button', { class: 'chip', onclick: () => resize(1.2) }, '➕ Cadre plus grand'));
+        const okBtn = h('button', { class: 'btn-main', onclick: () => {
+          const b = box();
+          done(copyPart(src, b.x, b.y, b.w, b.h, 1280), { x: Math.round(((face.x - b.x) / b.w) * 100), y: Math.round(((face.y - b.y) / b.h) * 100) });
+        } }, '👍 C\'est cette personne');
+        function done(c, at) { photo = { image: c.toDataURL('image/jpeg', 0.92), face: at }; drawPhoto(); pm.close(); }
+        let dragging = false;
+        const point = (e) => {
+          const r = view.getBoundingClientRect();
+          face = { x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * PW, y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * PH };
+          drawFrame();
+        };
+        zone.addEventListener('pointerdown', (e) => { e.preventDefault(); dragging = true; zone.setPointerCapture(e.pointerId); point(e); });
+        zone.addEventListener('pointermove', (e) => { if (dragging) point(e); });
+        for (const ev of ['pointerup', 'pointercancel']) zone.addEventListener(ev, () => { dragging = false; });
+        const pm = modal(
+          h('h2', {}, '👆 Qui sert de modèle ?'),
+          h('p', { class: 'muted' }, 'Touchez son visage. Le cadre doit contenir toute la personne, et le moins possible des autres. Seul le cadre est utilisé.'),
+          zone, sizeRow,
+          h('div', { class: 'nav-row' },
+            h('button', { class: 'btn-ghost', onclick: () => pm.close() }, 'Annuler'),
+            h('div', { style: 'display:flex;gap:10px;flex-wrap:wrap' },
+              h('button', { class: 'btn-ghost', onclick: () => done(copyPart(src, 0, 0, PW, PH, 1280), null) }, '🧍 Il n\'y a qu\'une personne'), okBtn)));
+        drawFrame();
+      }
+      // Prendre la photo avec la caméra du PC ou de la tablette (le navigateur l'exige en https), ou l'appareil photo du téléphone.
+      function takePhoto() {
+        const canCam = window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia;
+        if (!canCam && /Android|iPhone|iPad/i.test(navigator.userAgent)) { phoneInput.click(); return; }
+        const body = h('div', {});
+        let stream = null, closed = false, cams = [], camIdx = -1;
+        const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
+        const pm = modal(h('h2', {}, '📸 Prendre une photo'), body);
+        const end = () => { closed = true; stop(); window.removeEventListener('hashchange', end); pm.close(); };
+        window.addEventListener('hashchange', end);
+        const row = (...btns) => h('div', { class: 'nav-row' }, h('button', { class: 'btn-ghost', onclick: end }, 'Annuler'), h('div', { style: 'display:flex;gap:10px' }, btns));
+        if (!canCam) {
+          body.append(h('p', {}, 'Le navigateur n\'autorise la caméra que sur l\'adresse sécurisée de BookIt, qui commence par « https ».'),
+            httpsPort ? h('p', {}, h('a', { class: 'btn btn-main', href: `https://${location.hostname}:${httpsPort}/${location.hash}` }, 'Ouvrir BookIt en https')) : '',
+            h('p', { class: 'muted' }, 'Vous pouvez aussi prendre la photo avec un téléphone, la copier sur ce PC, puis toucher « Choisir une photo ».'), row());
+          return;
+        }
+        start();
+        async function start() {
+          stop();
+          body.replaceChildren(h('p', {}, 'Le navigateur va peut-être demander d\'autoriser la caméra : acceptez.'), row());
+          let s;
+          try {
+            s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 1920 }, height: { ideal: 1080 }, ...(camIdx >= 0 ? { deviceId: { exact: cams[camIdx].deviceId } } : { facingMode: 'environment' }) } });
+          } catch (e) {
+            if (!closed) body.replaceChildren(h('p', {}, e.name === 'NotAllowedError' ? 'Le navigateur a refusé la caméra. Autorisez-la avec la petite icône à gauche de l\'adresse, puis réessayez.' : 'La caméra ne répond pas. Vérifiez qu\'elle est branchée et qu\'aucun autre programme ne l\'utilise.'), row(h('button', { class: 'btn-main', onclick: start }, '🔄 Réessayer')));
+            return;
+          }
+          if (closed) { s.getTracks().forEach((t) => t.stop()); return; }
+          stream = s;
+          const video = h('video', { class: 'cam-view' });
+          video.muted = true; video.playsInline = true; video.srcObject = s;
+          await video.play().catch(() => {});
+          cams = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput');
+          if (closed) return;
+          const id = (s.getVideoTracks()[0].getSettings() || {}).deviceId;
+          body.replaceChildren(h('p', { class: 'muted' }, 'Cadrez la personne de la tête aux pieds si possible, avec le visage bien éclairé.'), video, row(
+            cams.length > 1 ? h('button', { class: 'btn-ghost', onclick: () => { camIdx = (Math.max(0, cams.findIndex((c) => c.deviceId === id)) + 1) % cams.length; start(); } }, '🔄 Autre caméra') : null,
+            h('button', { class: 'btn-main', onclick: () => {
+              if (!video.videoWidth) return;
+              photoSource = copyPart(video, 0, 0, video.videoWidth, video.videoHeight, 2600);
+              info.textContent = ''; end(); choosePerson();
+            } }, '📸 Prendre la photo')));
+        }
       }
       const goBtn = h('button', { class: 'btn-main', onclick: run });
       const keepBtn = h('button', { class: 'btn-main', style: 'display:none', onclick: keep }, '👍 Garder cette version');
@@ -832,7 +935,7 @@
         try {
           const body = { pageId, style, provider, mode, instruction: prompt.value.trim() };
           if (MODES[mode].needsImage) body.image = original.toDataURL('image/png');
-          if (usePhoto) body.photo = photo;
+          if (usePhoto) { body.photo = photo.image; body.photoFace = photo.face; }
           body.refs = [];
           for (const id of chosen) body.refs.push({ pageId: id, image: (await compositeOf(id, 800)).toDataURL('image/png') });
           const res = await fetch('/api/ai/embellish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -863,7 +966,7 @@
       }
     }
     fetch('/api/config').then((r) => r.json()).then((c) => {
-      aiProviders = c.aiProviders || [];
+      aiProviders = c.aiProviders || []; httpsPort = c.httpsPort;
       if (c.ai) top.insertBefore(h('button', { class: 'btn-small ai-btn', onclick: () => embellish() }, '✨ L\'IA m\'aide'), undoBtn);
       if (c.ai && startAI) loaded.then(() => embellish(startAI));
     }).catch(() => {});

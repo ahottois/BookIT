@@ -49,3 +49,23 @@ services:
     tmpfs:
       - /tmp
 
+  # Dictée gratuite (facultative) : aucun port ouvert, seul BookIt peut lui parler.
+  # Le modèle quitte la mémoire après 10 minutes sans dictée.
+  dictee:
+    profiles: ["dictee"]
+    build:
+      context: ./dictee
+      network: host
+    container_name: bookit-dictee
+    restart: unless-stopped
+    environment:
+      - DICTEE_THREADS=4
+    cpus: 4
+    mem_limit: 2g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp

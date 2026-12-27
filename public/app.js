@@ -279,6 +279,9 @@
     });
     return el;
   }
+  // Grand champ relié au livre, avec le bouton « 🎤 Dicter » en dessous.
+  const dictable = (book, el, max) => [el, window.Dictation.bar(el, { max, heroName: book.heroName })];
+  function storyField(book, key, opts) { return dictable(book, bookField(book, key, { textarea: true, ...opts }), 5000); }
   function chipsField(book, key, options) {
     const wrap = h('div', { class: 'chips' });
     const draw = () => wrap.replaceChildren(...options.map((o) => h('button', {
@@ -346,7 +349,7 @@
       h('div', { class: 'chips' }, ideas.map((i) => h('button', { class: 'chip', type: 'button', onclick: () => {
         msg.value = msg.value ? `${msg.value.trim()} ${i.toLowerCase()}` : i; msg.dispatchEvent(new Event('input')); msg.focus();
       } }, i))),
-      msg,
+      dictable(book, msg, 5000),
       helpBox('Des questions pour trouver votre idée', [
         'Quelle histoire racontiez-vous à vos enfants ou petits-enfants ?',
         'Quel souvenir d\'enfance vous fait encore sourire ?',
@@ -369,13 +372,13 @@
           h('label', {}, 'Qui est-il ?'), chipsOrTextField(book, 'heroKind',
             ['Un enfant', 'Un parent', 'Un grand-parent', 'Un adolescent', 'Un adulte', 'Un animal', 'Un objet magique', 'Une créature inventée'],
             'Par exemple : une maîtresse, un pirate, un nuage…'),
-          h('label', {}, 'Qu\'est-ce qu\'il aime ?'), bookField(book, 'heroLikes', { textarea: true, rows: 2, placeholder: 'Les flaques d\'eau, les crêpes, compter les étoiles…' }),
+          h('label', {}, 'Qu\'est-ce qu\'il aime ?'), storyField(book, 'heroLikes', { rows: 2, placeholder: 'Les flaques d\'eau, les crêpes, compter les étoiles…' }),
           h('label', {}, 'De quoi a-t-il peur, ou qu\'est-ce qui lui manque ?'),
           h('p', { class: 'hint' }, 'C\'est souvent ce qui fera démarrer l\'histoire !'),
-          bookField(book, 'heroFears', { textarea: true, rows: 2, placeholder: 'Il n\'ose pas sauter dans l\'eau…' })),
+          storyField(book, 'heroFears', { rows: 2, placeholder: 'Il n\'ose pas sauter dans l\'eau…' })),
         h('div', {},
           h('label', {}, 'À quoi ressemble-t-il ?'),
-          bookField(book, 'heroDesc', { textarea: true, rows: 3, placeholder: 'Un petit hérisson tout rond, avec une écharpe rouge trop longue.' }),
+          storyField(book, 'heroDesc', { rows: 3, placeholder: 'Un petit hérisson tout rond, avec une écharpe rouge trop longue.' }),
           h('label', {}, 'Dessinez votre héros'),
           h('p', { class: 'hint' }, 'Dessinez-le ici, ou importez la photo d\'un dessin fait sur papier. Ce dessin restera à côté de vous pour le redessiner pareil sur chaque page.'),
           thumb(hero, 'Pas encore de dessin'),
@@ -432,15 +435,15 @@
       'Presque toutes les histoires suivent le même chemin : un début, un problème, une fin. Quelques phrases suffisent pour chacun.',
       h('label', { class: 'part-debut', style: 'padding:6px 14px;border-radius:12px' }, '1. Le début : ', who, ' dans son monde'),
       h('p', { class: 'hint' }, 'Où vit-il ? Que fait-il d\'habitude ?'),
-      bookField(book, 'storyStart', { textarea: true, rows: 3 }),
+      storyField(book, 'storyStart', { rows: 3 }),
       example('Exemple :', 'Pico vit au pied d\'un grand chêne. Chaque soir, il compte les étoiles depuis son terrier.'),
       h('label', { class: 'part-probleme', style: 'padding:6px 14px;border-radius:12px' }, '2. Le problème : ce qui arrive'),
       h('p', { class: 'hint' }, 'Qu\'est-ce qui change ? Quelle difficulté doit-il affronter ? Il peut essayer plusieurs fois avant de réussir.'),
-      bookField(book, 'storyProblem', { textarea: true, rows: 4 }),
+      storyField(book, 'storyProblem', { rows: 4 }),
       example('Exemple :', 'Un soir, une étoile tombe dans la forêt. Pico veut la retrouver, mais la forêt est sombre et il a peur. Il essaie une fois, deux fois…'),
       h('label', { class: 'part-fin', style: 'padding:6px 14px;border-radius:12px' }, '3. La fin : comment il s\'en sort'),
       h('p', { class: 'hint' }, 'Comment s\'en sort-il ? Qu\'a-t-il appris ? Une fin douce et rassurante est parfaite.'),
-      bookField(book, 'storyEnd', { textarea: true, rows: 3 }),
+      storyField(book, 'storyEnd', { rows: 3 }),
       example('Exemple :', 'Avec l\'aide d\'une luciole, Pico retrouve l\'étoile. Il découvre que la nuit, c\'est aussi plein d\'amis.'),
       navRow(book, 3));
   }
@@ -557,9 +560,9 @@
         h('div', {},
           h('label', {}, '✍️ Le texte de la page'),
           h('p', { class: 'hint' }, 'Une à trois phrases suffisent souvent. Lisez-les à voix haute : ça sonne bien ?'),
-          text, counter,
+          text, counter, window.Dictation.bar(text, { max: 2000, heroName: book.heroName }),
           h('label', {}, '🖼️ Ce qu\'on voit sur l\'image'),
-          desc),
+          dictable(book, desc, 2000)),
         h('div', {},
           h('label', {}, '🎨 L\'illustration'),
           thumb(page, 'Pas encore de dessin'),
@@ -689,7 +692,7 @@
           h('label', {}, 'Le titre du livre'), bookField(book, 'title', { placeholder: 'Par exemple : Pico et l\'étoile perdue' }),
           h('label', {}, 'Votre nom d\'autrice'), bookField(book, 'author', { placeholder: 'Votre prénom et nom' }),
           h('label', {}, 'Une dédicace (facultatif)'),
-          bookField(book, 'dedication', { textarea: true, rows: 2, placeholder: 'Pour Léa et Tom, qui m\'ont donné envie d\'écrire.' })),
+          storyField(book, 'dedication', { rows: 2, placeholder: 'Pour Léa et Tom, qui m\'ont donné envie d\'écrire.' })),
         h('div', {},
           h('label', {}, 'Le dessin de couverture'),
           thumb(cover, 'Pas encore de couverture'),

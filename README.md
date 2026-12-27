@@ -117,6 +117,19 @@ Il faut un PC avec une carte graphique NVIDIA (8 Go de mémoire vidéo ou plus c
 Sur ce PC, installez Stable Diffusion WebUI Forge et lancez-le avec les options `--api --listen`.
 Puis, dans BookIt, ⚙️ Réglages, indiquez son adresse (par exemple `http://192.168.2.50:7860`).
 
+## Dicter l'histoire
+
+Sous les textes à écrire (l'idée, le héros, l'histoire, les pages), le bouton « 🎤 Dicter » permet de parler au lieu de taper.
+On raconte, on touche « J'ai fini de parler », et le texte s'ajoute à l'endroit du curseur, avec la ponctuation.
+Ce qui est déjà écrit n'est jamais remplacé, et « Retirer ce que j'ai dicté » annule la dernière dictée.
+
+- Le micro ne marche que sur l'adresse en `https` (port 8443).
+- La dictée est gratuite et se fait sur le serveur, sans Internet (modèle Parakeet v3 de NVIDIA, licence CC BY 4.0).
+  Elle utilise environ 1,2 Go de mémoire pendant qu'on dicte, puis la libère après 10 minutes.
+- Avec une clé Gemini, on peut choisir la dictée Gemini : moins d'un centime par minute, mais la voix est envoyée à Google.
+- L'enregistrement n'est jamais gardé : seul le texte reste. Une dictée dure 5 minutes au plus.
+- Elle prend environ 1,5 Go sur le disque. Pour ne pas l'installer : `BOOKIT_DICTEE=non` dans `.env`.
+
 ## Le livre animé
 
 À l'étape 6, « 🎞️ Voir le livre animé » lit le livre comme un petit film : chaque illustration bouge

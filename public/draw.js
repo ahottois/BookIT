@@ -725,7 +725,7 @@
       let style = 'aquarelle';
       let provider = aiProviders[0];
       const PROVIDERS = { local: ['🏠 Gratuit', 'IA de la maison, plus lente'], gemini: ['☁️ Payant', 'Google Gemini, environ 5 centimes, meilleur résultat'] };
-      const provBtns = aiProviders.map((k) => h('button', { class: `chip${k === provider ? ' on' : ''}`, onclick: () => { provider = k; provBtns.forEach((b, i) => b.classList.toggle('on', aiProviders[i] === k)); } }, h('b', {}, PROVIDERS[k][0]), ' · ', PROVIDERS[k][1]));
+      const provBtns = aiProviders.map((k) => h('button', { class: `chip${k === provider ? ' on' : ''}`, onclick: () => { provider = k; provBtns.forEach((b, i) => b.classList.toggle('on', aiProviders[i] === k)); drawPhoto(); } }, h('b', {}, PROVIDERS[k][0]), ' · ', PROVIDERS[k][1]));
       // Qui doit apparaître ? Le héros est choisi d'office sur les pages du livre.
       const chosen = new Set(isHero ? [] : characters.filter((c) => c.kind === 'hero').map((c) => c.id));
       const refBtns = characters.map((c) => h('button', { class: `chip${chosen.has(c.id) ? ' on' : ''}`, onclick: (e) => {
@@ -755,6 +755,38 @@
       const ideas = h('div', { class: 'chips' });
       const askLabel = h('b', {});
       const askBox = h('div', {}, askLabel, prompt, ideas);
+      // Photo modèle (mode « créer ») : l'IA s'en inspire, elle n'est ni posée sur la page ni enregistrée.
+      let photo = null;
+      const photoInput = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: onPhoto });
+      const photoSlot = h('div', { class: 'photo-model' });
+      const photoBox = h('div', {}, h('b', {}, 'Une photo comme modèle ? '),
+        h('span', { class: 'muted' }, 'Facultatif : une personne, un animal, un lieu… L\'IA s\'en inspire pour faire un vrai dessin.'), photoInput, photoSlot);
+      function drawPhoto() {
+        const pick = (label) => h('button', { class: 'chip', onclick: () => photoInput.click() }, label);
+        photoSlot.replaceChildren(...(photo
+          ? [h('img', { src: photo, alt: 'Photo modèle' }), pick('🔄 Changer de photo'), h('button', { class: 'chip', onclick: () => { photo = null; drawPhoto(); } }, '✖️ Retirer')]
+          : [pick('📷 Choisir une photo')]));
+        if (photo) {
+          photoSlot.append(h('p', { class: 'muted' }, provider === 'gemini'
+            ? '☁️ La photo sera envoyée à Google (Gemini) pour créer l\'image. BookIt ne l\'enregistre pas.'
+            : '🏠 La photo reste dans la maison. BookIt ne l\'enregistre pas.'));
+        }
+      }
+      async function onPhoto() {
+        const file = photoInput.files[0]; photoInput.value = '';
+        if (!file) return;
+        try {
+          const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          // Réduite et recopiée : envoi plus rapide, et les infos cachées de la photo (lieu, date) disparaissent.
+          const s = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(bitmap.width * s)); c.height = Math.max(1, Math.round(bitmap.height * s));
+          const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bitmap, 0, 0, c.width, c.height);
+          photo = c.toDataURL('image/jpeg', 0.9);
+          info.textContent = '';
+        } catch { info.textContent = '😕 Cette photo ne peut pas être ouverte. Essayez une photo en JPG ou PNG.'; }
+        drawPhoto();
+      }
       const goBtn = h('button', { class: 'btn-main', onclick: run });
       const keepBtn = h('button', { class: 'btn-main', style: 'display:none', onclick: keep }, '👍 Garder cette version');
       const modeBtns = Object.entries(MODES).map(([k, md]) => h('button', {
@@ -766,6 +798,7 @@
         modeBtns.forEach((b, i) => b.classList.toggle('on', Object.keys(MODES)[i] === mode));
         askBox.style.display = md.ask ? '' : 'none';
         askLabel.textContent = md.ask || '';
+        photoBox.style.display = mode === 'create' ? '' : 'none';
         prompt.placeholder = mode === 'edit' ? 'Par exemple : ajoute-lui une écharpe rouge' : 'Par exemple : un petit hérisson tout rond qui regarde les étoiles';
         ideas.replaceChildren(...(IDEAS[mode] || []).map((t) => h('button', { class: 'chip', style: 'min-height:40px;font-size:.9rem', onclick: () => { prompt.value = t; prompt.focus(); } }, t)));
         originalBox.style.display = md.needsImage ? '' : 'none';
@@ -779,7 +812,7 @@
         h('h2', {}, '✨ L\'IA m\'aide'),
         h('p', { class: 'muted' }, 'Votre dessin reste sauvegardé : rien n\'est remplacé sans votre accord.'),
         h('div', { class: 'chips' }, modeBtns),
-        askBox,
+        askBox, photoBox,
         characters.length ? h('div', {}, h('b', {}, 'Qui doit apparaître ? '), h('span', { class: 'muted' }, 'Ceux que vous cochez seront dans l\'image, dessinés comme vos modèles (un décor devient le fond).'), h('div', { class: 'chips' }, refBtns)) : null,
         aiProviders.length > 1 ? h('div', {}, h('b', {}, 'Quelle IA ?'), h('div', { class: 'chips' }, provBtns)) : null,
         h('b', {}, 'Quel style ?'), h('div', { class: 'style-cards' }, styleBtns),
@@ -787,9 +820,11 @@
         info,
         h('div', { class: 'nav-row' }, h('button', { class: 'btn-ghost', onclick: () => m.close() }, 'Fermer'), h('div', { style: 'display:flex;gap:10px' }, goBtn, keepBtn)));
       drawMode();
+      drawPhoto();
       let proposal = null;
       async function run() {
-        if (MODES[mode].ask && !prompt.value.trim()) { prompt.focus(); info.textContent = '✍️ ' + MODES[mode].ask + ' : écrivez-le dans la case.'; return; }
+        const usePhoto = mode === 'create' && photo;
+        if (MODES[mode].ask && !prompt.value.trim() && !usePhoto) { prompt.focus(); info.textContent = '✍️ ' + MODES[mode].ask + ' : écrivez-le dans la case.'; return; }
         const styleLabel = STYLE_CHOICES.find((s) => s.id === style).label;
         resultTitle.textContent = 'Proposition de l\'IA';
         goBtn.disabled = true; keepBtn.style.display = 'none'; info.textContent = '';
@@ -797,6 +832,7 @@
         try {
           const body = { pageId, style, provider, mode, instruction: prompt.value.trim() };
           if (MODES[mode].needsImage) body.image = original.toDataURL('image/png');
+          if (usePhoto) body.photo = photo;
           body.refs = [];
           for (const id of chosen) body.refs.push({ pageId: id, image: (await compositeOf(id, 800)).toDataURL('image/png') });
           const res = await fetch('/api/ai/embellish', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

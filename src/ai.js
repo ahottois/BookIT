@@ -13,19 +13,36 @@ const cfg = {
   get dailyLimit() { return Number(getSetting('aiDailyLimit') ?? (process.env.BOOKIT_AI_DAILY_LIMIT || 30)); },
 };
 
+// Chaque style décrit une vraie technique ET ce qu'il ne faut pas faire : sinon l'IA revient toujours
+// au même rendu « dessin encré puis colorié », et les styles se ressemblent.
 const STYLES = {
-  aquarelle: 'soft watercolor and gouache coloring with gentle textures, warm and cozy palette',
-  crayons: 'colored pencil illustration with visible soft pencil strokes, bright and friendly',
-  fidele: 'stay very close to the original lines and colors, only cleaning the lines and evening out the coloring',
+  aquarelle: 'loose, wet watercolor painting. Shapes are made of transparent washes of diluted paint that bleed into each other, with soft wet edges, pigment blooms, drips and splashes, and white paper showing through. Pale, luminous, airy colors. NO outlines at all: no ink lines, no black or dark contours, no pencil lines, no hatching, no crisp details',
+  crayons: 'drawing made only with wax crayons and colored pencils, like on a sheet of drawing paper. Everything is filled with thick, clearly visible, scribbled diagonal strokes that leave the grain of the paper and small white gaps showing. Rough, wobbly contours in colored pencil. Strong, saturated, cheerful colors. NO paint, no watercolor washes, no smooth gradients, no black ink lines',
+  papier: 'handmade paper cut-out collage, photographed from above. Everything is built from a few big, simple, flat shapes cut out of plain colored paper with scissors, stacked in layers, with visible cut edges and small real drop shadows between the layers. Bold, solid, contrasting colors, one flat color per piece, very simplified details. NO drawn lines, no outlines, no brush or pencil strokes, no shading, no gradients',
+  fidele: 'stay very close to the original lines and colors, only cleaning the lines and evening out the coloring, with clean confident outlines',
+};
+// Styles qui imposent une technique (les autres gardent celle du dessin de départ).
+const TECHNIQUES = new Set(['aquarelle', 'crayons', 'papier']);
+// « Fidèle à mon trait » et « Garder mon style » n'ont pas de sens sans dessin de départ.
+const styleFor = (mode, style) => {
+  if (TECHNIQUES.has(style)) return style;
+  if (mode === 'create') return 'aquarelle';
+  return style === 'garder' || style === 'fidele' ? style : 'aquarelle';
 };
 
 // IA locale (gratuite) : un serveur compatible Stable Diffusion WebUI / Forge (API /sdapi/v1/img2img),
 // sur ce serveur ou sur un autre PC de la maison équipé d'une carte graphique.
-const LOCAL_STRENGTH = { aquarelle: 0.55, crayons: 0.55, fidele: 0.35 };
+const LOCAL_STRENGTH = { aquarelle: 0.6, crayons: 0.6, papier: 0.7, fidele: 0.35 };
 const LOCAL_STYLE_WORDS = {
-  aquarelle: 'soft watercolor, gouache, warm cozy colors',
-  crayons: 'colored pencil drawing, soft pencil strokes, bright friendly colors',
-  fidele: 'clean lines, even flat colors',
+  aquarelle: 'loose wet watercolor painting, transparent washes, soft bleeding edges, paint splashes, pale luminous colors, no outlines',
+  crayons: 'wax crayon and colored pencil drawing, thick visible scribbled strokes, paper grain, rough contours, saturated colors',
+  papier: 'paper cut-out collage, layered flat colored paper shapes, visible cut edges, drop shadows, bold solid colors, very simple shapes',
+  fidele: 'clean outlines, even flat colors',
+};
+const LOCAL_STYLE_AVOID = {
+  aquarelle: 'ink lines, black outlines, hatching, pencil strokes',
+  crayons: 'watercolor, paint, ink lines, smooth gradients',
+  papier: 'outlines, line art, brush strokes, pencil strokes, gradients',
 };
 
 let day = '';
@@ -80,8 +97,8 @@ function contextLines({ kind, heroName, heroDesc, age, note }) {
   }
   return lines;
 }
+const BACKGROUND = 'White or very simple light background around the subject.';
 const COMMON = [
-  'Clean confident outlines, white or very simple light background around the subject.',
   'Absolutely no text, letters, signature or watermark in the image.',
 ];
 
@@ -103,37 +120,45 @@ function refLines(refs, mode) {
 
 function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
   const { book, tone } = audience(ctx.age);
-  const styleLine = style === 'garder' ? '' : `Style: ${STYLES[style] || STYLES.aquarelle}.`;
+  style = styleFor(mode, style);
+  const technique = TECHNIQUES.has(style);
+  const hasSetting = (refs || []).some((r) => r.label.startsWith('a setting'));
   let lines;
   if (mode === 'create') {
     lines = [
       `Create a polished, professional illustration for ${article(book)}.`,
       `What to draw, as described by the author (in French): "${instruction}".`,
-      tone, styleLine,
+      tone,
     ];
   } else if (mode === 'edit') {
     lines = [
       `This is an illustration for ${article(book)}, made by its author.`,
       `Change it as the author asks (in French): "${instruction}".`,
-      'Change only what is asked. Keep everything else the same: characters, composition, colors and drawing style,',
+      technique
+        ? 'Change only what is asked, and redo the whole image in the technique described below. Keep the same characters, composition and main colors,'
+        : 'Change only what is asked. Keep everything else the same: characters, composition, colors and drawing style,',
       'so the author still recognizes her own drawing.',
     ];
-    if (style !== 'garder') lines.push(styleLine);
   } else {
     lines = [
       `This is a hand-drawn illustration made by a beginner for her own ${book}.`,
       ageInfo(ctx.age).public === 'enfant' ? 'Redraw it as a polished, professional children\'s book illustration.' : `Redraw it as a polished, professional illustration for ${article(book)}.`,
       'Keep exactly the same characters, composition, poses, proportions, colors and charm,',
       'so the artist clearly recognizes her own drawing.',
-      refs && refs.length ? 'Apart from the characters and places the author chose above, do not add anything new.' : 'Do not add new characters or objects.', styleLine,
+      refs && refs.length ? 'Apart from the characters and places the author chose above, do not add anything new.' : 'Do not add new characters or objects.',
     ];
     if (instruction) lines.push(`Extra wish from the author (in French): "${instruction}".`);
   }
-  let out = [...refLines(refs, mode), ...lines, ...COMMON, ...contextLines(ctx)].filter(Boolean).join(' ');
-  // Un décor coché devient le fond : on enlève alors la consigne de fond blanc, et on autorise à recomposer un peu.
-  if ((refs || []).some((r) => r.label.startsWith('a setting'))) {
-    out = out.replace(/,? ?white or very simple light background around the subject/gi, '')
-      .replace('Keep exactly the same characters, composition, poses,', 'Keep exactly the same characters, poses,')
+  // La technique vient en dernier : c'est ce que l'IA doit retenir, y compris face aux images modèles.
+  const styleLines = [];
+  if (technique) {
+    styleLines.push(`ART TECHNIQUE, very important: ${STYLES[style]}. The whole image, characters and background, must be made this way, and the technique must be obvious at first glance.`);
+    if (refs && refs.length) styleLines.push('Use the reference images only for what the characters, objects and places look like (face, shape, colors, clothes), NOT for their drawing technique.');
+  } else if (style === 'fidele') styleLines.push(`Style: ${STYLES.fidele}.`);
+  let out = [...refLines(refs, mode), ...lines, hasSetting ? '' : BACKGROUND, ...COMMON, ...contextLines(ctx), ...styleLines].filter(Boolean).join(' ');
+  // Un décor coché devient le fond : la consigne de fond blanc est alors omise, et on autorise à recomposer un peu.
+  if (hasSetting) {
+    out = out.replace('Keep exactly the same characters, composition, poses,', 'Keep exactly the same characters, poses,')
       + ' The chosen place fills the whole background behind the characters.';
   }
   return out;
@@ -232,15 +257,16 @@ async function embellishLocal(args) {
   return embellishSD(args);
 }
 async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs, age }) {
+  style = styleFor(mode, style);
   const prompt = [
     instruction || '',
     ...(refs || []).map((r) => [r.name, r.desc].filter(Boolean).join(': ')),
-    `${audience(age).book} illustration, professional, polished, clean outlines, white background`,
-    style === 'garder' ? '' : (LOCAL_STYLE_WORDS[style] || LOCAL_STYLE_WORDS.aquarelle),
+    `${audience(age).book} illustration, professional, polished, white background`,
+    style === 'garder' ? '' : LOCAL_STYLE_WORDS[style],
     kind === 'hero' && heroDesc ? `character: ${heroDesc}` : '',
   ].filter(Boolean).join(', ');
   const common = {
-    prompt, negative_prompt: 'text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry',
+    prompt, negative_prompt: ['text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry', LOCAL_STYLE_AVOID[style]].filter(Boolean).join(', '),
     steps: 28, cfg_scale: 6, width: 1024, height: 576, sampler_name: 'DPM++ 2M', batch_size: 1,
   };
   if (mode === 'create' || !pngBase64) return callLocal('/sdapi/v1/txt2img', common);

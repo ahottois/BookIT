@@ -698,8 +698,13 @@
     }
     let aiProviders = [];
     const STYLE_CHOICES = [
-      ['garder', '🖼️ Garder mon style'], ['aquarelle', '🎨 Aquarelle douce'], ['crayons', '🖍️ Crayons de couleur'], ['fidele', '✏️ Fidèle à mon trait'],
+      { id: 'garder', label: '🖼️ Garder mon style', hint: 'Rien ne change dans la façon de dessiner', modes: ['edit'] },
+      { id: 'aquarelle', label: '🎨 Aquarelle douce', hint: 'Peinture à l\'eau, tons pâles, sans contours', img: 'styles/aquarelle.webp' },
+      { id: 'crayons', label: '🖍️ Crayons de couleur', hint: 'Coups de crayon bien visibles, couleurs vives', img: 'styles/crayons.webp' },
+      { id: 'papier', label: '✂️ Papier découpé', hint: 'Grandes formes simples collées, avec leurs ombres', img: 'styles/papier.webp' },
+      { id: 'fidele', label: '✏️ Fidèle à mon trait', hint: 'Votre dessin, juste un peu plus net', modes: ['embellish', 'edit'] },
     ];
+    const styleFits = (s, mode) => !s.modes || s.modes.includes(mode);
     const MODES = {
       embellish: { label: '✨ Embellir mon dessin', btn: '✨ Embellir', needsImage: true },
       edit: { label: '✍️ Modifier avec mes mots', btn: '✍️ Modifier', needsImage: true, ask: 'Que faut-il changer ?' },
@@ -732,7 +737,18 @@
       const originalBox = h('div', {}, h('b', {}, 'Votre dessin'), original);
       const result = h('div', { class: 'modal-preview ai-wait' }, 'La proposition apparaîtra ici');
       const info = h('p', { class: 'muted', style: 'margin:8px 0 0' }, '');
-      const styleBtns = STYLE_CHOICES.map(([k, label]) => h('button', { class: `chip${k === style ? ' on' : ''}`, onclick: () => { style = k; styleBtns.forEach((b, i) => b.classList.toggle('on', STYLE_CHOICES[i][0] === k)); } }, label));
+      // Un petit exemple par style, pour choisir avant de payer. Les styles qui gardent le trait montrent le dessin lui-même.
+      const ownDrawing = empty ? '' : original.toDataURL('image/png');
+      const styleBtns = STYLE_CHOICES.map((s) => h('button', { class: 'style-card', onclick: () => { style = s.id; drawStyles(); } },
+        h('img', { src: s.img || ownDrawing, alt: '' }), h('b', {}, s.label), h('span', {}, s.hint)));
+      function drawStyles() {
+        styleBtns.forEach((b, i) => {
+          b.classList.toggle('on', STYLE_CHOICES[i].id === style);
+          b.setAttribute('aria-pressed', String(STYLE_CHOICES[i].id === style));
+          b.style.display = styleFits(STYLE_CHOICES[i], mode) ? '' : 'none';
+        });
+      }
+      const resultTitle = h('b', {}, 'Proposition de l\'IA');
       const prompt = h('textarea', { rows: 2, placeholder: '', style: 'font-size:1.05rem' });
       if (mode === 'create' && isHero && heroDesc) prompt.value = heroDesc;
       else if (mode === 'create' && !isHero && note) prompt.value = note;
@@ -754,9 +770,10 @@
         ideas.replaceChildren(...(IDEAS[mode] || []).map((t) => h('button', { class: 'chip', style: 'min-height:40px;font-size:.9rem', onclick: () => { prompt.value = t; prompt.focus(); } }, t)));
         originalBox.style.display = md.needsImage ? '' : 'none';
         goBtn.textContent = md.btn;
-        // « Garder mon style » n'a de sens que pour modifier un dessin existant.
-        if (mode === 'edit') style = 'garder'; else if (style === 'garder') style = 'aquarelle';
-        styleBtns.forEach((b, i) => { b.classList.toggle('on', STYLE_CHOICES[i][0] === style); b.style.display = STYLE_CHOICES[i][0] === 'garder' && mode !== 'edit' ? 'none' : ''; });
+        // « Garder mon style » ne sert qu'à modifier un dessin ; « Fidèle à mon trait » demande un dessin de départ.
+        if (mode === 'edit') style = 'garder';
+        else if (!styleFits(STYLE_CHOICES.find((s) => s.id === style), mode)) style = 'aquarelle';
+        drawStyles();
       }
       const m = modal(
         h('h2', {}, '✨ L\'IA m\'aide'),
@@ -765,14 +782,16 @@
         askBox,
         characters.length ? h('div', {}, h('b', {}, 'Qui doit apparaître ? '), h('span', { class: 'muted' }, 'Ceux que vous cochez seront dans l\'image, dessinés comme vos modèles (un décor devient le fond).'), h('div', { class: 'chips' }, refBtns)) : null,
         aiProviders.length > 1 ? h('div', {}, h('b', {}, 'Quelle IA ?'), h('div', { class: 'chips' }, provBtns)) : null,
-        h('b', {}, 'Quel style ?'), h('div', { class: 'chips' }, styleBtns),
-        h('div', { class: 'modal-choices' }, originalBox, h('div', {}, h('b', {}, 'Proposition de l\'IA'), result)),
+        h('b', {}, 'Quel style ?'), h('div', { class: 'style-cards' }, styleBtns),
+        h('div', { class: 'modal-choices' }, originalBox, h('div', {}, resultTitle, result)),
         info,
         h('div', { class: 'nav-row' }, h('button', { class: 'btn-ghost', onclick: () => m.close() }, 'Fermer'), h('div', { style: 'display:flex;gap:10px' }, goBtn, keepBtn)));
       drawMode();
       let proposal = null;
       async function run() {
         if (MODES[mode].ask && !prompt.value.trim()) { prompt.focus(); info.textContent = '✍️ ' + MODES[mode].ask + ' : écrivez-le dans la case.'; return; }
+        const styleLabel = STYLE_CHOICES.find((s) => s.id === style).label;
+        resultTitle.textContent = 'Proposition de l\'IA';
         goBtn.disabled = true; keepBtn.style.display = 'none'; info.textContent = '';
         result.className = 'modal-preview ai-wait'; result.replaceChildren(provider === 'local' ? '⏳ L\'IA de la maison dessine… (cela peut prendre une ou deux minutes)' : '⏳ L\'IA dessine… (environ 20 secondes)');
         try {
@@ -786,6 +805,7 @@
           proposal = await loadImage(data.image);
           if (!proposal) throw new Error('Image illisible.');
           result.className = 'modal-preview-wrap'; proposal.className = 'modal-preview'; result.replaceChildren(proposal);
+          resultTitle.textContent = `Proposition de l'IA · ${styleLabel}`;
           keepBtn.style.display = ''; goBtn.textContent = '🔄 Une autre proposition';
           info.textContent = provider === 'gemini' && data.remaining != null ? `Essais payants restants aujourd'hui : ${data.remaining}` : '';
         } catch (e) {

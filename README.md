@@ -96,6 +96,8 @@ Dans l'atelier de dessin, le bouton « ✨ L'IA m'aide » sait faire trois chose
 le bouton « ✨ Créer mon héros avec l'IA » part directement de la description du héros.
 Sur les pages, le dessin du héros (et des personnages choisis) est envoyé à l'IA comme modèle, pour qu'elle les
 dessine à l'identique. Cela marche avec Gemini ; l'IA gratuite de la maison ne sait utiliser que leur nom et leur description.
+Trois styles bien différents sont proposés, chacun avec un petit exemple (gratuit) : aquarelle douce, crayons de couleur
+et papier découpé. « Fidèle à mon trait » apparaît seulement quand il y a un dessin de départ.
 Le dessin d'origine n'est jamais remplacé sans accord, et « Annuler » le ramène.
 Deux IA peuvent être branchées, et votre maman choisit à chaque fois laquelle utiliser.
 

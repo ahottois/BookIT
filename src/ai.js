@@ -118,14 +118,15 @@ function refLines(refs, mode) {
   return lines;
 }
 
-// Photo importée comme modèle (mode « créer ») : on garde la ressemblance, mais dessinée, pas photographiée.
+// Photo importée comme modèle (mode « créer ») : l'IA s'en inspire pour faire un vrai dessin, jamais une photo retouchée.
 function photoLines(photo, refs) {
   if (!photo) return [];
   return [
-    `Reference image ${(refs || []).length + 1} is a real photo given by the author as a model for the main subject described below.`,
-    'Keep the subject recognizable: for a person, same face shape, features, hairstyle, hair color, skin tone, apparent age, build, glasses and beard if any; for an animal, same breed, coat and markings; for a place or an object, same shapes, materials and colors.',
-    'Turn it into a drawn illustration in the requested style. The result must never look like a photo or a photo with a filter.',
-    'Do not copy the photo\'s background, framing, lighting or any text in it, unless the author asks for it.',
+    `Reference image ${(refs || []).length + 1} is a real photo given by the author, ONLY as inspiration for the main subject described below.`,
+    'Look at it the way an illustrator looks at a model, then draw a brand new picture from scratch. Do not edit, trace, filter or repaint the photo.',
+    'Keep the few traits that make the subject recognizable: for a person, hairstyle, hair color, skin tone, apparent age, build, typical features, glasses and beard if any; for an animal, breed, coat and markings; for a place or an object, main shapes and colors.',
+    'Simplify and stylize everything else as in a drawn book character: expressive drawn face, simplified shapes, no realistic skin texture, no photographic light or detail.',
+    'Choose a new natural pose and framing. Do not copy the photo\'s background, lighting or any text in it, unless the author asks for it.',
     'If the author\'s description differs from the photo (clothes, pose, place, mood), follow the description.',
   ];
 }
@@ -167,6 +168,7 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, photo, ...c
     styleLines.push(`ART TECHNIQUE, very important: ${STYLES[style]}. The whole image, characters and background, must be made this way, and the technique must be obvious at first glance.`);
     if ((refs && refs.length) || photo) styleLines.push('Use the reference images only for what the characters, objects and places look like (face, shape, colors, clothes), NOT for their drawing technique.');
   } else if (style === 'fidele') styleLines.push(`Style: ${STYLES.fidele}.`);
+  if (photo) styleLines.push('FINAL CHECK: the result must be unmistakably an illustration made by hand by an artist. If any part of it, especially the face, looks like a photograph or a photo with an artistic filter, redraw that part.');
   let out = [...refLines(refs, mode), ...photoLines(photo, refs), ...lines, hasSetting ? '' : BACKGROUND, ...COMMON, ...contextLines(ctx), ...styleLines].filter(Boolean).join(' ');
   // Un décor coché devient le fond : la consigne de fond blanc est alors omise, et on autorise à recomposer un peu.
   if (hasSetting) {
@@ -291,8 +293,8 @@ async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, 
     prompt, negative_prompt: ['text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry', LOCAL_STYLE_AVOID[style]].filter(Boolean).join(', '),
     steps: 28, cfg_scale: 6, width: 1024, height: 576, sampler_name: 'DPM++ 2M', batch_size: 1,
   };
-  // Avec une photo modèle, on part d'elle (sans la déformer) et on la redessine assez fortement pour quitter le réalisme.
-  if (mode === 'create' && photo) return callLocal('/sdapi/v1/img2img', { ...common, init_images: [photo.data], resize_mode: 2, denoising_strength: LOCAL_STRENGTH[style] });
+  // Avec une photo modèle, on part d'elle (sans la déformer) mais on redessine presque tout : sinon on obtient une photo filtrée.
+  if (mode === 'create' && photo) return callLocal('/sdapi/v1/img2img', { ...common, init_images: [photo.data], resize_mode: 2, denoising_strength: 0.8 });
   if (mode === 'create' || !pngBase64) return callLocal('/sdapi/v1/txt2img', common);
   const strength = mode === 'edit' ? 0.62 : (LOCAL_STRENGTH[style] || 0.5);
   return callLocal('/sdapi/v1/img2img', { ...common, init_images: [pngBase64], denoising_strength: strength });

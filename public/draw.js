@@ -760,7 +760,7 @@
       const photoInput = h('input', { type: 'file', accept: 'image/*', style: 'display:none', onchange: onPhoto });
       const photoSlot = h('div', { class: 'photo-model' });
       const photoBox = h('div', {}, h('b', {}, 'Une photo comme modèle ? '),
-        h('span', { class: 'muted' }, 'Facultatif : une personne, un animal, un lieu… L\'IA le dessine en s\'inspirant de la photo.'), photoInput, photoSlot);
+        h('span', { class: 'muted' }, 'Facultatif : une personne, un animal, un lieu… L\'IA s\'en inspire pour faire un vrai dessin.'), photoInput, photoSlot);
       function drawPhoto() {
         const pick = (label) => h('button', { class: 'chip', onclick: () => photoInput.click() }, label);
         photoSlot.replaceChildren(...(photo

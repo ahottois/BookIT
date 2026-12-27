@@ -100,7 +100,7 @@ Trois styles bien différents sont proposés, chacun avec un petit exemple (grat
 et papier découpé. « Fidèle à mon trait » apparaît seulement quand il y a un dessin de départ.
 
 Pour créer une image, on peut aussi joindre une photo comme modèle (« 📷 Choisir une photo ») : une personne, un animal, un lieu…
-L'IA s'en inspire pour dessiner dans le style choisi. Avec Gemini, la photo est envoyée à Google ; BookIt la réduit, retire ses
+L'IA s'en inspire pour faire un vrai dessin dans le style choisi. Avec Gemini, la photo est envoyée à Google ; BookIt la réduit, retire ses
 informations cachées (lieu, date) et ne l'enregistre pas.
 
 Le dessin d'origine n'est jamais remplacé sans accord, et « Annuler » le ramène.

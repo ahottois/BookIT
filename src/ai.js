@@ -118,7 +118,19 @@ function refLines(refs, mode) {
   return lines;
 }
 
-function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
+// Photo importée comme modèle (mode « créer ») : on garde la ressemblance, mais dessinée, pas photographiée.
+function photoLines(photo, refs) {
+  if (!photo) return [];
+  return [
+    `Reference image ${(refs || []).length + 1} is a real photo given by the author as a model for the main subject described below.`,
+    'Keep the subject recognizable: for a person, same face shape, features, hairstyle, hair color, skin tone, apparent age, build, glasses and beard if any; for an animal, same breed, coat and markings; for a place or an object, same shapes, materials and colors.',
+    'Turn it into a drawn illustration in the requested style. The result must never look like a photo or a photo with a filter.',
+    'Do not copy the photo\'s background, framing, lighting or any text in it, unless the author asks for it.',
+    'If the author\'s description differs from the photo (clothes, pose, place, mood), follow the description.',
+  ];
+}
+
+function buildPrompt({ mode = 'embellish', style, instruction, refs, photo, ...ctx }) {
   const { book, tone } = audience(ctx.age);
   style = styleFor(mode, style);
   const technique = TECHNIQUES.has(style);
@@ -127,7 +139,7 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
   if (mode === 'create') {
     lines = [
       `Create a polished, professional illustration for ${article(book)}.`,
-      `What to draw, as described by the author (in French): "${instruction}".`,
+      instruction ? `What to draw, as described by the author (in French): "${instruction}".` : 'Draw the main subject of the photo.',
       tone,
     ];
   } else if (mode === 'edit') {
@@ -153,9 +165,9 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, ...ctx }) {
   const styleLines = [];
   if (technique) {
     styleLines.push(`ART TECHNIQUE, very important: ${STYLES[style]}. The whole image, characters and background, must be made this way, and the technique must be obvious at first glance.`);
-    if (refs && refs.length) styleLines.push('Use the reference images only for what the characters, objects and places look like (face, shape, colors, clothes), NOT for their drawing technique.');
+    if ((refs && refs.length) || photo) styleLines.push('Use the reference images only for what the characters, objects and places look like (face, shape, colors, clothes), NOT for their drawing technique.');
   } else if (style === 'fidele') styleLines.push(`Style: ${STYLES.fidele}.`);
-  let out = [...refLines(refs, mode), ...lines, hasSetting ? '' : BACKGROUND, ...COMMON, ...contextLines(ctx), ...styleLines].filter(Boolean).join(' ');
+  let out = [...refLines(refs, mode), ...photoLines(photo, refs), ...lines, hasSetting ? '' : BACKGROUND, ...COMMON, ...contextLines(ctx), ...styleLines].filter(Boolean).join(' ');
   // Un décor coché devient le fond : la consigne de fond blanc est alors omise, et on autorise à recomposer un peu.
   if (hasSetting) {
     out = out.replace('Keep exactly the same characters, composition, poses,', 'Keep exactly the same characters, poses,')
@@ -193,11 +205,21 @@ async function localInfo(url = cfg.localUrl, fresh = false) {
   return info;
 }
 
+// Images jointes à la demande, dans l'ordre annoncé par la consigne : modèles, photo, puis dessin en cours.
+function inputImages({ refs, photo, pngBase64, mode }) {
+  return [
+    ...(refs || []).map((r) => ({ mime: 'image/png', data: r.data })),
+    ...(photo ? [photo] : []),
+    ...(pngBase64 && mode !== 'create' ? [{ mime: 'image/png', data: pngBase64 }] : []),
+  ];
+}
+
 async function embellishOllama(info, { pngBase64, mode = 'embellish', ...ctx }) {
   if (!info.imageModel) throw Object.assign(new Error('L\'IA de la maison (Ollama) sait relire les textes, mais pas dessiner : Ollama ne fait plus d\'images sur Linux depuis août 2026. Pour les dessins, choisissez « Payant » (Gemini).'), { status: 400 });
+  const images = inputImages({ ...ctx, pngBase64, mode }).map((i) => i.data);
   const body = {
     model: info.imageModel, prompt: buildPrompt({ mode, ...ctx }), stream: false, width: 1024, height: 576,
-    ...(pngBase64 && mode !== 'create' ? { images: [pngBase64, ...(ctx.refs || []).map((r) => r.data)] } : (ctx.refs || []).length ? { images: ctx.refs.map((r) => r.data) } : {}),
+    ...(images.length ? { images } : {}),
   };
   let res;
   try {
@@ -256,7 +278,7 @@ async function embellishLocal(args) {
   if (info.kind === 'other') throw Object.assign(new Error('L\'adresse de l\'IA de la maison n\'est ni Stable Diffusion ni Ollama (⚙️ Réglages).'), { status: 400 });
   return embellishSD(args);
 }
-async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs, age }) {
+async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, kind, heroDesc, refs, photo, age }) {
   style = styleFor(mode, style);
   const prompt = [
     instruction || '',
@@ -269,6 +291,8 @@ async function embellishSD({ pngBase64, mode = 'embellish', style, instruction, 
     prompt, negative_prompt: ['text, letters, watermark, signature, photo, realistic, dark, scary, extra limbs, blurry', LOCAL_STYLE_AVOID[style]].filter(Boolean).join(', '),
     steps: 28, cfg_scale: 6, width: 1024, height: 576, sampler_name: 'DPM++ 2M', batch_size: 1,
   };
+  // Avec une photo modèle, on part d'elle (sans la déformer) et on la redessine assez fortement pour quitter le réalisme.
+  if (mode === 'create' && photo) return callLocal('/sdapi/v1/img2img', { ...common, init_images: [photo.data], resize_mode: 2, denoising_strength: LOCAL_STRENGTH[style] });
   if (mode === 'create' || !pngBase64) return callLocal('/sdapi/v1/txt2img', common);
   const strength = mode === 'edit' ? 0.62 : (LOCAL_STRENGTH[style] || 0.5);
   return callLocal('/sdapi/v1/img2img', { ...common, init_images: [pngBase64], denoising_strength: strength });
@@ -284,7 +308,7 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   used++;
   const url = `${BASE}/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`;
   const body = {
-    contents: [{ parts: [{ text: buildPrompt(ctx) }, ...(ctx.refs || []).map((r) => ({ inline_data: { mime_type: 'image/png', data: r.data } })), ...(pngBase64 && ctx.mode !== 'create' ? [{ inline_data: { mime_type: 'image/png', data: pngBase64 } }] : [])] }],
+    contents: [{ parts: [{ text: buildPrompt(ctx) }, ...inputImages({ ...ctx, pngBase64 }).map((i) => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }],
     generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
   };
   const res = await fetch(url, {

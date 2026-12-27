@@ -77,7 +77,14 @@ api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
   const { pageId, image, style, provider } = req.body || {};
   const mode = ['embellish', 'edit', 'create'].includes(req.body.mode) ? req.body.mode : 'embellish';
   const instruction = typeof req.body.instruction === 'string' ? req.body.instruction.trim().slice(0, 600) : '';
-  if ((mode === 'edit' || mode === 'create') && !instruction) return res.status(400).json({ error: 'Écrivez d\'abord ce que vous voulez.' });
+  // Photo modèle (facultative, seulement pour créer une image) : elle sert à cette demande et n'est pas enregistrée.
+  let photo = null;
+  if (mode === 'create' && req.body.photo) {
+    const pm = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(req.body.photo);
+    if (!pm) return res.status(400).json({ error: 'Cette photo ne peut pas être utilisée. Essayez-en une autre, en JPG ou PNG.' });
+    photo = { mime: pm[1], data: pm[2] };
+  }
+  if ((mode === 'edit' || (mode === 'create' && !photo)) && !instruction) return res.status(400).json({ error: 'Écrivez d\'abord ce que vous voulez.' });
   const page = store.getPage(pageId);
   if (!page) return res.status(404).json({ error: 'Page introuvable.' });
   const m = mode === 'create' ? [null, null] : /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(image || '');
@@ -98,7 +105,7 @@ api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
   }
   try {
     const out = await ai.embellish({
-      refs,
+      refs, photo,
       pngBase64: m[1], mode, instruction, style, provider, kind: page.kind, heroName: book.heroName, heroDesc: book.heroDesc, age: book.age,
       note: [page.text, page.imageDesc].filter(Boolean).join(' '),
     });

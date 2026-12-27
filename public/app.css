@@ -185,6 +185,9 @@ label { display: block; font-weight: 700; margin: 18px 0 6px; }
 .modal-choice:hover { border-color: var(--accent); }
 .modal-choice span { font-size: .9rem; color: var(--soft); }
 .modal-preview { width: 100%; aspect-ratio: 1600/880; height: auto; border: 2px solid var(--line); border-radius: 12px; background: #fff; display: block; object-fit: contain; }
+.photo-model { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0; }
+.photo-model img { height: 110px; max-width: 200px; object-fit: contain; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
+.photo-model p { flex-basis: 100%; margin: 0; }
 .ai-wait { display: flex; align-items: center; justify-content: center; text-align: center; color: var(--soft); padding: 14px; }
 /* Styles d'image : un petit exemple par style */
 .style-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 6px 0; }

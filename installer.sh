@@ -86,6 +86,16 @@ if ! grep -q '^BOOKIT_VOIX=non' .env; then
   fi
 fi
 
+# Dictée gratuite (facultative, ~1,5 Go). Pour ne pas l'installer : BOOKIT_DICTEE=non dans .env
+if ! grep -q '^BOOKIT_DICTEE=non' .env; then
+  info "4c. Dictée gratuite (la première fois, cela peut prendre quelques minutes)"
+  if docker compose --profile dictee up -d --build dictee; then
+    echo "Dictée installée. Le bouton « 🎤 Dicter » apparaît sous les textes à écrire."
+  else
+    echo "Attention : la dictée n'a pas pu être installée. BookIt marche sans elle."
+  fi
+fi
+
 # Si Ollama tourne déjà dans Docker sur ce serveur, on relie BookIt à son réseau (sans rien ouvrir de plus).
 for C in $(docker ps --format '{{.Names}}' | grep -i '^ollama' || true); do
   for NET in $(docker inspect "$C" -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}'); do
@@ -119,7 +129,7 @@ if [ "$OK" = 1 ]; then
   echo "  ║   navigateur prévient : « Paramètres avancés » puis      ║"
   echo "  ║   « Continuer vers le site » (c'est normal à la maison). ║"
   printf "  ║   Sans HTTPS :   %-40s║\n" "$ADRESSE"
-  echo "  ║   (marche aussi, mais sans le micro pour « Ma voix »)    ║"
+  echo "  ║   (marche aussi, mais sans le micro : ni dictée ni voix) ║"
   echo "  ║   Les clés IA se règlent dans BookIt : ⚙️  Réglages.      ║"
   echo "  ╚══════════════════════════════════════════════════════════╝"
   printf '\033[0m'

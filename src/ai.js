@@ -5,7 +5,8 @@ const { getSetting } = require('./db');
 const { ageInfo } = require('../public/ages');
 
 const API_KEY_DEFAULT = process.env.GEMINI_API_KEY || '';
-const MODEL = process.env.BOOKIT_AI_MODEL || 'gemini-nano-banana-2.1';
+const MODEL = process.env.BOOKIT_AI_MODEL || 'gemini-nano-banana-3';
+const MODEL_FALLBACK = 'gemini-nano-banana-2.1'; // même prix ; sert si la clé n'a pas encore accès au plus récent
 const BASE = process.env.BOOKIT_GEMINI_BASE || 'https://generativelanguage.googleapis.com';
 const cfg = {
   get apiKey() { return getSetting('geminiKey') ?? API_KEY_DEFAULT; },
@@ -118,16 +119,21 @@ function refLines(refs, mode) {
   return lines;
 }
 
-// Photo importée comme modèle (mode « créer ») : l'IA s'en inspire pour faire un vrai dessin, jamais une photo retouchée.
+// Photo importée comme modèle (mode « créer ») : elle ne sert QU'AU visage et à la corpulence du personnage.
+// Tout le reste (tenue, pose, décor) est créé à neuf, et le résultat est un vrai dessin, jamais une photo retouchée.
 function photoLines(photo, refs) {
   if (!photo) return [];
+  const n = (refs || []).length + 1;
   return [
-    `Reference image ${(refs || []).length + 1} is a real photo given by the author, ONLY as inspiration for the main subject described below.`,
-    'Look at it the way an illustrator looks at a model, then draw a brand new picture from scratch. Do not edit, trace, filter or repaint the photo.',
-    'Keep the few traits that make the subject recognizable: for a person, hairstyle, hair color, skin tone, apparent age, build, typical features, glasses and beard if any; for an animal, breed, coat and markings; for a place or an object, main shapes and colors.',
-    'Simplify and stylize everything else as in a drawn book character: expressive drawn face, simplified shapes, no realistic skin texture, no photographic light or detail.',
-    'Choose a new natural pose and framing. Do not copy the photo\'s background, lighting or any text in it, unless the author asks for it.',
-    'If the author\'s description differs from the photo (clothes, pose, place, mood), follow the description.',
+    `Reference image ${n} is a real photo given by the author. It is ONLY a casting reference for the main character described below.`,
+    photo.face
+      ? `The model is the person whose face is at about ${photo.face.x}% from the left and ${photo.face.y}% from the top of that photo. Completely ignore anyone else visible in it.`
+      : 'If several people are visible in it, the model is the most prominent one. Completely ignore the others.',
+    'Take only two things from the photo. 1) The FACE: face shape, eyes, nose, mouth, eyebrows, hairstyle and hair color, skin tone, apparent age, wrinkles or freckles, glasses and beard if any. 2) The BUILD: body shape, corpulence and height, neither slimmer nor heavier than in the photo. Someone who knows this person must recognize them in the drawing.',
+    'Take NOTHING else from the photo: not the clothes, pose, gesture, facial expression, framing, background, objects, lighting or text. Invent all of these anew to fit the author\'s description and the story.',
+    'If the model is an animal, keep its breed, coat, markings and build in the same way.',
+    'Draw a brand new picture from scratch, the way an illustrator works from a model. Do not edit, trace, filter or repaint the photo. Stylize the face as a drawn book character while keeping its likeness: no realistic skin texture, no photographic light or detail.',
+    'If the author\'s description contradicts the photo, follow the description.',
   ];
 }
 
@@ -140,7 +146,7 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, photo, ...c
   if (mode === 'create') {
     lines = [
       `Create a polished, professional illustration for ${article(book)}.`,
-      instruction ? `What to draw, as described by the author (in French): "${instruction}".` : 'Draw the main subject of the photo.',
+      instruction ? `What to draw, as described by the author (in French): "${instruction}".` : 'Draw the character modelled on the photo, full body, in simple clothes and a natural pose that suit the book.',
       tone,
     ];
   } else if (mode === 'edit') {
@@ -166,7 +172,7 @@ function buildPrompt({ mode = 'embellish', style, instruction, refs, photo, ...c
   const styleLines = [];
   if (technique) {
     styleLines.push(`ART TECHNIQUE, very important: ${STYLES[style]}. The whole image, characters and background, must be made this way, and the technique must be obvious at first glance.`);
-    if ((refs && refs.length) || photo) styleLines.push('Use the reference images only for what the characters, objects and places look like (face, shape, colors, clothes), NOT for their drawing technique.');
+    if (refs && refs.length) styleLines.push('Use the reference images only for what the characters, objects and places look like (face, shape, colors, clothes), NOT for their drawing technique.');
   } else if (style === 'fidele') styleLines.push(`Style: ${STYLES.fidele}.`);
   if (photo) styleLines.push('FINAL CHECK: the result must be unmistakably an illustration made by hand by an artist. If any part of it, especially the face, looks like a photograph or a photo with an artistic filter, redraw that part.');
   let out = [...refLines(refs, mode), ...photoLines(photo, refs), ...lines, hasSetting ? '' : BACKGROUND, ...COMMON, ...contextLines(ctx), ...styleLines].filter(Boolean).join(' ');
@@ -308,17 +314,21 @@ async function embellish({ pngBase64, provider, ...ctx }) {
   if (!cfg.apiKey) throw Object.assign(new Error('L\'IA n\'est pas activée sur ce serveur.'), { status: 400 });
   if (remaining() <= 0) throw Object.assign(new Error('La limite d\'essais pour aujourd\'hui est atteinte. On réessaie demain !'), { status: 429 });
   used++;
-  const url = `${BASE}/v1beta/models/${encodeURIComponent(MODEL)}:generateContent`;
   const body = {
     contents: [{ parts: [{ text: buildPrompt(ctx) }, ...inputImages({ ...ctx, pngBase64 }).map((i) => ({ inline_data: { mime_type: i.mime, data: i.data } }))] }],
     generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: '16:9' } },
   };
-  const res = await fetch(url, {
+  const ask = (model) => fetch(`${BASE}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.apiKey },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(120000),
   });
+  let res = await ask(MODEL);
+  if (res.status === 404 && MODEL !== MODEL_FALLBACK) {
+    console.error('[ia] modèle indisponible', MODEL, '→', MODEL_FALLBACK);
+    res = await ask(MODEL_FALLBACK);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     console.error('[ia] erreur', res.status, JSON.stringify(data).slice(0, 500));

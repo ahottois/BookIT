@@ -94,6 +94,9 @@ api.post('/ai/embellish', express.json({ limit: '25mb' }), async (req, res) => {
     const pm = /^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/=]+)$/.exec(req.body.photo);
     if (!pm) return res.status(400).json({ error: 'Cette photo ne peut pas être utilisée. Essayez-en une autre, en JPG ou PNG.' });
     photo = { mime: pm[1], data: pm[2] };
+    // Où se trouve le visage choisi, en % de la photo (quand il y a plusieurs personnes).
+    const f = req.body.photoFace;
+    if (f && [f.x, f.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 100)) photo.face = { x: f.x, y: f.y };
   }
   if ((mode === 'edit' || (mode === 'create' && !photo)) && !instruction) return res.status(400).json({ error: 'Écrivez d\'abord ce que vous voulez.' });
   const page = store.getPage(pageId);

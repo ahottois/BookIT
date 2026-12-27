@@ -99,9 +99,11 @@ dessine à l'identique. Cela marche avec Gemini ; l'IA gratuite de la maison ne 
 Trois styles bien différents sont proposés, chacun avec un petit exemple (gratuit) : aquarelle douce, crayons de couleur
 et papier découpé. « Fidèle à mon trait » apparaît seulement quand il y a un dessin de départ.
 
-Pour créer une image, on peut aussi joindre une photo comme modèle (« 📷 Choisir une photo ») : une personne, un animal, un lieu…
-L'IA s'en inspire pour faire un vrai dessin dans le style choisi. Avec Gemini, la photo est envoyée à Google ; BookIt la réduit, retire ses
-informations cachées (lieu, date) et ne l'enregistre pas.
+Pour créer une image, on peut aussi donner une photo comme modèle : « 📸 Prendre une photo » (caméra, sur l'adresse https) ou
+« 🖼️ Choisir une photo ». L'IA en reprend seulement le visage et la corpulence, et fait un vrai dessin : la tenue, la pose et le décor
+viennent de la description. S'il y a plusieurs personnes, on touche celle qui sert de modèle et seul le cadre autour d'elle est utilisé.
+Avec Gemini, cette partie de la photo est envoyée à Google ; BookIt la réduit, retire ses informations cachées (lieu, date) et ne
+l'enregistre pas.
 
 Le dessin d'origine n'est jamais remplacé sans accord, et « Annuler » le ramène.
 Deux IA peuvent être branchées, et votre maman choisit à chaque fois laquelle utiliser.

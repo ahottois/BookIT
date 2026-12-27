@@ -9,6 +9,7 @@ const { scheduleBackups, runBackup } = require('./src/backup');
 const ai = require('./src/ai');
 const review = require('./src/review');
 const tts = require('./src/tts');
+const dictation = require('./src/dictation');
 
 if (!process.env.BOOKIT_PASSWORD) {
   console.error('Erreur : définissez le mot de passe dans BOOKIT_PASSWORD (fichier .env).');
@@ -70,6 +71,16 @@ const pageOr404 = (req, res) => {
 api.get('/config', async (req, res) => {
   const aiProviders = await ai.imageProviders();
   res.json({ ai: aiProviders.length > 0, aiProviders, aiRemaining: ai.remaining(), httpsPort: TLS ? HTTPS_PUBLIC_PORT : null });
+});
+
+// Dictée : l'enregistrement est transformé en texte, puis oublié.
+api.get('/dictation', async (req, res) => {
+  res.json({ options: await dictation.options(), httpsPort: TLS ? HTTPS_PUBLIC_PORT : null });
+});
+api.post('/dictation', express.raw({ type: 'audio/wav', limit: '12mb' }), async (req, res) => {
+  try {
+    res.json({ text: await dictation.transcribe(String(req.query.provider || ''), req.body, String(req.query.hero || '')) });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 
 // Embellir un dessin avec l'IA : reçoit le dessin aplati, renvoie une proposition (rien n'est remplacé ici).
